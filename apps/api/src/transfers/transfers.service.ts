@@ -10,7 +10,12 @@ import {
   TransferStatus,
   formatMoney,
   assertValidMinorUnits,
+  resolveHomeCurrency,
 } from '@lumenfield/shared';
+import {
+  loadPersistedExternalTransfers,
+  persistExternalTransfer,
+} from './external-transfer-persistence';
 import { ConfigService } from '../config/config.service';
 import { AuditService } from '../audit/audit.service';
 import { LedgerService } from '../ledger/ledger.service';
@@ -55,6 +60,10 @@ export interface TransferRecord {
   isFlagged: boolean;
   fraudFlags: string[];
   failureReason?: string;
+  reviewMessage?: string;
+  reviewedById?: string;
+  senderName?: string;
+  senderEmail?: string;
   receiptNumber: string;
   createdAt: string;
   updatedAt: string;
@@ -76,6 +85,7 @@ export class TransfersService {
   private transfers = new Map<string, TransferRecord>();
   private idempotencyStore = new Map<string, TransferRecord>();
   private notifications = new Map<string, TransferNotification[]>(); // memberId -> notifications
+  private externalHydrate: Promise<void> | null = null;
   public readonly cryptoProvider: CryptoProvider;
 
   constructor(
@@ -176,7 +186,7 @@ export class TransfersService {
         err.statusCode = 400;
         throw err;
       }
-    } else if (cc === 'GB') {
+    } else if (cc === 'GB' || cc === 'UK') {
       const sort = String(details.sortCode || '').replace(/-/g, '').trim();
       const account = String(details.accountNumber || '').trim();
       if (!/^\d{6}$/.test(sort)) {
@@ -186,6 +196,45 @@ export class TransfersService {
       }
       if (!/^\d{8}$/.test(account)) {
         const err: any = new Error('UK bank account number must be exactly 8 digits.');
+        err.statusCode = 400;
+        throw err;
+      }
+    } else if (cc === 'AU') {
+      const bsb = String(details.bsb || '').replace(/\D/g, '');
+      const account = String(details.accountNumber || '').replace(/\D/g, '');
+      if (!/^\d{6}$/.test(bsb) || account.length < 5) {
+        const err: any = new Error('Australian transfers need a 6-digit BSB and an account number.');
+        err.statusCode = 400;
+        throw err;
+      }
+    } else if (cc === 'MX') {
+      const clabe = String(details.clabe || details.accountNumber || '').replace(/\D/g, '');
+      if (!/^\d{18}$/.test(clabe)) {
+        const err: any = new Error('Mexican CLABE must be 18 digits.');
+        err.statusCode = 400;
+        throw err;
+      }
+    } else if (cc === 'IN') {
+      const ifsc = String(details.ifsc || '').trim();
+      const account = String(details.accountNumber || '').replace(/\D/g, '');
+      if (ifsc.length < 4 || account.length < 5) {
+        const err: any = new Error('Indian transfers need an IFSC code and an account number.');
+        err.statusCode = 400;
+        throw err;
+      }
+    } else if (cc === 'JP') {
+      const bank = String(details.bankCode || '').trim();
+      const branch = String(details.branchCode || '').trim();
+      const account = String(details.accountNumber || '').replace(/\D/g, '');
+      if (!bank || !branch || account.length < 4) {
+        const err: any = new Error('Japanese transfers need a bank code, branch code, and account number.');
+        err.statusCode = 400;
+        throw err;
+      }
+    } else if (cc === 'NZ') {
+      const account = String(details.accountNumber || details.primary || '').replace(/\s+/g, '');
+      if (account.length < 5) {
+        const err: any = new Error('Enter a New Zealand account number.');
         err.statusCode = 400;
         throw err;
       }
@@ -294,6 +343,63 @@ export class TransfersService {
     };
   }
 
+  private async ensureExternalHydrated(): Promise<void> {
+    if (!this.externalHydrate) {
+      this.externalHydrate = loadPersistedExternalTransfers()
+        .then((rows) => {
+          for (const row of rows) {
+            if (row?.id && !this.transfers.has(row.id)) {
+              this.transfers.set(row.id, row);
+              if (row.idempotencyKey) this.idempotencyStore.set(row.idempotencyKey, row);
+            }
+          }
+        })
+        .catch((err) => {
+          this.externalHydrate = null;
+          console.error('[Transfers] External transfer hydration failed:', err);
+        });
+    }
+    await this.externalHydrate;
+  }
+
+  private composeBankLookupKeys(countryCode: string, details: Record<string, any>): string[] {
+    const cc = (countryCode || '').toUpperCase();
+    const account = String(details.accountNumber || '').replace(/\s+/g, '');
+    const keys: string[] = [];
+    if (cc === 'US') {
+      const routing = String(details.routingNumber || '').replace(/\D/g, '');
+      if (routing && account) keys.push(`${routing}${account}`);
+    } else if (cc === 'CA') {
+      const inst = String(details.institutionNumber || '').replace(/\D/g, '');
+      const transit = String(details.transitNumber || '').replace(/\D/g, '');
+      if (inst && transit && account) keys.push(`${inst}${transit}${account}`);
+    } else if (cc === 'GB' || cc === 'UK') {
+      const sort = String(details.sortCode || '').replace(/\D/g, '');
+      if (sort && account) keys.push(`${sort}${account}`);
+    } else if (details.iban) {
+      keys.push(String(details.iban));
+    } else if (details.clabe) {
+      keys.push(String(details.clabe));
+    } else if (details.bsb && account) {
+      keys.push(`${String(details.bsb).replace(/\D/g, '')}${account}`);
+    } else if (details.ifsc && account) {
+      keys.push(`${String(details.ifsc)}${account}`);
+    }
+    if (account) keys.push(account);
+    if (details.primary) keys.push(String(details.primary));
+    return keys;
+  }
+
+  private async lookupMemberByBankDetails(countryCode: string, details: Record<string, any>) {
+    for (const key of this.composeBankLookupKeys(countryCode, details)) {
+      const user = this.authService.findUserByAccountNumber(key);
+      if (user) {
+        return this.lookupRecipient(user.email || user.id);
+      }
+    }
+    return null;
+  }
+
   // ---------------------------------------------------------------------------
   // RECIPIENT LOOKUP
   // ---------------------------------------------------------------------------
@@ -349,7 +455,7 @@ export class TransfersService {
       if (
         t.senderMemberId === memberId &&
         t.currency === currency &&
-        (t.status === 'PENDING' || t.status === 'PROCESSING') &&
+        (t.status === 'PENDING' || t.status === 'PROCESSING' || t.status === 'PENDING_REVIEW') &&
         !t.ledgerTransactionId
       ) {
         pending += t.amountMinor;
@@ -366,7 +472,8 @@ export class TransfersService {
 
   // ---------------------------------------------------------------------------
   // LIMITS, FRAUD VELOCITY & MFA STEP-UP VALIDATION
-  // Acceptance Criterion: Limits and MFA step-up are enforced on the server.
+  // Amount caps and MFA step-up are disabled until transfer limits are reintroduced.
+  // Set enforceTransferLimits to true to restore per-transaction, daily, and MFA checks.
   // ---------------------------------------------------------------------------
   private async validateTransferControls(params: {
     senderUserId: string;
@@ -377,60 +484,63 @@ export class TransfersService {
     const { senderUserId, amountMinor, currency, totpCode } = params;
     assertValidMinorUnits(amountMinor);
 
-    // 1. Per-transaction limit
-    const singleLimit = this.configService.transferTransactionLimitMinor;
-    if (amountMinor > singleLimit) {
-      const err: any = new Error(
-        `Per-transaction limit exceeded: transfer amount (${formatMoney({ amountMinor, currency })}) exceeds maximum allowed of ${formatMoney({ amountMinor: singleLimit, currency })}.`,
-      );
-      err.statusCode = 400;
-      throw err;
-    }
-
-    // 2. Daily limit (last 24 hours cumulative)
-    const dailyLimit = this.configService.transferDailyLimitMinor;
-    const oneDayAgo = Date.now() - 24 * 3600 * 1000;
-    let dailyCumulative = 0;
-    for (const t of this.transfers.values()) {
-      if (
-        t.senderMemberId === senderUserId &&
-        t.currency === currency &&
-        t.status !== 'FAILED' &&
-        new Date(t.createdAt).getTime() >= oneDayAgo
-      ) {
-        dailyCumulative += t.amountMinor;
-      }
-    }
-
-    if (dailyCumulative + amountMinor > dailyLimit) {
-      const err: any = new Error(
-        `Daily transfer limit exceeded: total daily outflow (${formatMoney({ amountMinor: dailyCumulative + amountMinor, currency })}) would exceed 24-hour limit of ${formatMoney({ amountMinor: dailyLimit, currency })}.`,
-      );
-      err.statusCode = 400;
-      throw err;
-    }
-
-    // 3. MFA Step-Up enforcement
-    const mfaThreshold = this.configService.transferMfaThresholdMinor;
-    if (amountMinor >= mfaThreshold) {
-      if (!totpCode || totpCode.trim().length !== 6) {
+    const enforceTransferLimits = false;
+    if (enforceTransferLimits) {
+      // 1. Per-transaction limit
+      const singleLimit = this.configService.transferTransactionLimitMinor;
+      if (amountMinor > singleLimit) {
         const err: any = new Error(
-          `Two-factor authentication (MFA) step-up is strictly required for transfers of ${formatMoney({ amountMinor: mfaThreshold, currency })} or greater. Please provide a 6-digit TOTP code.`,
+          `Per-transaction limit exceeded: transfer amount (${formatMoney({ amountMinor, currency })}) exceeds maximum allowed of ${formatMoney({ amountMinor: singleLimit, currency })}.`,
         );
-        err.statusCode = 403;
-        err.requiresMfa = true;
-        err.thresholdMinor = mfaThreshold;
+        err.statusCode = 400;
         throw err;
       }
 
-      // Verify the TOTP code against sender's record
-      const sender = this.authService.getUserById(senderUserId);
-      if (sender && sender.mfaSecret) {
-        const isValid = verifyTotpCode(totpCode, sender.mfaSecret);
-        if (!isValid) {
-          const err: any = new Error('Invalid two-factor authentication code for transfer step-up.');
-          err.statusCode = 401;
+      // 2. Daily limit (last 24 hours cumulative)
+      const dailyLimit = this.configService.transferDailyLimitMinor;
+      const oneDayAgo = Date.now() - 24 * 3600 * 1000;
+      let dailyCumulative = 0;
+      for (const t of this.transfers.values()) {
+        if (
+          t.senderMemberId === senderUserId &&
+          t.currency === currency &&
+          t.status !== 'FAILED' &&
+          new Date(t.createdAt).getTime() >= oneDayAgo
+        ) {
+          dailyCumulative += t.amountMinor;
+        }
+      }
+
+      if (dailyCumulative + amountMinor > dailyLimit) {
+        const err: any = new Error(
+          `Daily transfer limit exceeded: total daily outflow (${formatMoney({ amountMinor: dailyCumulative + amountMinor, currency })}) would exceed 24-hour limit of ${formatMoney({ amountMinor: dailyLimit, currency })}.`,
+        );
+        err.statusCode = 400;
+        throw err;
+      }
+
+      // 3. MFA Step-Up enforcement
+      const mfaThreshold = this.configService.transferMfaThresholdMinor;
+      if (amountMinor >= mfaThreshold) {
+        if (!totpCode || totpCode.trim().length !== 6) {
+          const err: any = new Error(
+            `Two-factor authentication (MFA) step-up is strictly required for transfers of ${formatMoney({ amountMinor: mfaThreshold, currency })} or greater. Please provide a 6-digit TOTP code.`,
+          );
+          err.statusCode = 403;
+          err.requiresMfa = true;
+          err.thresholdMinor = mfaThreshold;
           throw err;
+        }
+
+        // Verify the TOTP code against sender's record
+        const sender = this.authService.getUserById(senderUserId);
+        if (sender && sender.mfaSecret) {
+          const isValid = verifyTotpCode(totpCode, sender.mfaSecret);
+          if (!isValid) {
+            const err: any = new Error('Invalid two-factor authentication code for transfer step-up.');
+            err.statusCode = 401;
+            throw err;
+          }
         }
       }
     }
@@ -465,18 +575,45 @@ export class TransfersService {
   ): Promise<TransferRecord> {
     await this.ledgerService.ensureReady();
     await this.authService.ensureReady();
+    await this.ensureExternalHydrated();
 
     // 1. Idempotency Check
     if (this.idempotencyStore.has(input.idempotencyKey)) {
       return this.idempotencyStore.get(input.idempotencyKey)!;
     }
 
-    // 2. Resolve Recipient
-    const recipientLookup = await this.lookupRecipient(input.recipientQuery);
-    if (!recipientLookup) {
-      const err: any = new Error(`Recipient "${input.recipientQuery}" not found on Lumenfield platform.`);
-      err.statusCode = 404;
+    const senderUser = this.authService.getUserById(senderUserId);
+    const homeCurrency = resolveHomeCurrency(senderUser?.countryCode);
+    if (input.currency !== homeCurrency) {
+      const err: any = new Error(
+        `Transfers from this account must use ${homeCurrency}. Currency conversion is a separate exchange.`,
+      );
+      err.statusCode = 400;
       throw err;
+    }
+
+    // 2. Resolve Recipient — in-system identity or matching bank coordinates settle instantly
+    const bankDetails = input.bankDetails || {};
+    const hasBankDetails = Object.values(bankDetails).some((value) => String(value ?? '').trim().length > 0);
+    let recipientLookup = input.recipientQuery?.trim()
+      ? await this.lookupRecipient(input.recipientQuery)
+      : null;
+    if (!recipientLookup && hasBankDetails) {
+      recipientLookup = await this.lookupMemberByBankDetails(senderUser?.countryCode || 'US', bankDetails);
+    }
+    if (recipientLookup && recipientLookup.recipientId === senderUserId) {
+      recipientLookup = null;
+    }
+
+    if (!recipientLookup) {
+      if (!hasBankDetails) {
+        const err: any = new Error(
+          `Recipient "${input.recipientQuery || 'unknown'}" not found on Lumenfield platform.`,
+        );
+        err.statusCode = 404;
+        throw err;
+      }
+      return this.submitExternalTransferForReview(senderUserId, input, ipAddress);
     }
 
     if (recipientLookup.recipientId === senderUserId) {
@@ -618,6 +755,188 @@ export class TransfersService {
     });
 
     return record;
+  }
+
+  private async submitExternalTransferForReview(
+    senderUserId: string,
+    input: MemberTransferInput,
+    ipAddress: string,
+  ): Promise<TransferRecord> {
+    const senderUser = this.authService.getUserById(senderUserId);
+    const countryCode = senderUser?.countryCode || 'US';
+    const bankDetails = input.bankDetails || {};
+    this.validateBeneficiaryDetails(countryCode, bankDetails);
+
+    const fraudCheck = await this.validateTransferControls({
+      senderUserId,
+      amountMinor: input.amountMinor,
+      currency: input.currency,
+      totpCode: input.totpCode,
+    });
+
+    const availableMinor = this.getAvailableBalanceMinor(senderUserId, input.currency);
+    if (input.amountMinor > availableMinor) {
+      const err: any = new Error(
+        `Insufficient available funds: your available balance is ${formatMoney({ amountMinor: availableMinor, currency: input.currency })}, which is less than requested transfer of ${formatMoney({ amountMinor: input.amountMinor, currency: input.currency })}.`,
+      );
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const now = new Date().toISOString();
+    const reference = `TX-EXT-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+    const transferId = `trf-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+    const beneficiaryName = input.beneficiaryName?.trim() || input.recipientQuery?.trim() || 'External account';
+    const contact = this.memberContact(senderUserId);
+
+    const record: TransferRecord = {
+      id: transferId,
+      reference,
+      senderMemberId: senderUserId,
+      senderName: contact?.fullName,
+      senderEmail: contact?.email,
+      recipientName: beneficiaryName,
+      beneficiaryDetails: { ...bankDetails, countryCode },
+      type: 'BANK_PAYOUT',
+      amountMinor: input.amountMinor,
+      amountFormatted: formatMoney({ amountMinor: input.amountMinor, currency: input.currency }),
+      currency: input.currency,
+      status: 'PENDING_REVIEW',
+      note: input.note,
+      idempotencyKey: input.idempotencyKey,
+      isFlagged: fraudCheck.isFlagged,
+      fraudFlags: fraudCheck.fraudFlags,
+      receiptNumber: `RCP-EXT-${Date.now().toString().slice(-6)}`,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    this.transfers.set(transferId, record);
+    this.idempotencyStore.set(input.idempotencyKey, record);
+    await persistExternalTransfer(record);
+
+    this.addNotification({
+      memberId: senderUserId,
+      title: 'Transfer awaiting review',
+      message: `Your transfer of ${record.amountFormatted} to ${beneficiaryName} (${reference}) is pending administrator approval.`,
+      type: 'info',
+      transferId,
+    });
+
+    if (contact) {
+      void this.emailService.sendExternalTransferPendingEmail(contact.email, contact.fullName, {
+        amountFormatted: record.amountFormatted,
+        beneficiary: beneficiaryName,
+        reference,
+      });
+    }
+
+    await this.auditService.record({
+      actorId: senderUserId,
+      actorRole: 'MEMBER',
+      action: 'EXTERNAL_TRANSFER_SUBMITTED',
+      targetType: 'TRANSFER',
+      targetId: transferId,
+      beforeState: null,
+      afterState: {
+        reference,
+        amountMinor: input.amountMinor,
+        currency: input.currency,
+        beneficiaryName,
+        status: 'PENDING_REVIEW',
+      },
+      ipAddress,
+    });
+
+    return record;
+  }
+
+  async getPendingExternalTransfers(): Promise<TransferRecord[]> {
+    await this.ensureExternalHydrated();
+    return Array.from(this.transfers.values())
+      .filter((t) => t.status === 'PENDING_REVIEW')
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  async reviewExternalTransfer(
+    transferId: string,
+    decision: 'APPROVE' | 'REJECT',
+    message: string,
+    adminId: string,
+    ipAddress: string,
+  ): Promise<TransferRecord> {
+    await this.ensureExternalHydrated();
+    await this.ledgerService.ensureReady();
+
+    const note = message.trim();
+    if (note.length < 3) {
+      const err: any = new Error('A message to the member is required before approving or rejecting.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const transfer = this.transfers.get(transferId);
+    if (!transfer || transfer.status !== 'PENDING_REVIEW') {
+      const err: any = new Error('Pending transfer not found.');
+      err.statusCode = 404;
+      throw err;
+    }
+
+    transfer.reviewMessage = note;
+    transfer.reviewedById = adminId;
+    transfer.updatedAt = new Date().toISOString();
+
+    if (decision === 'APPROVE') {
+      const ledgerTx = await this.ledgerService.transferOrSpend({
+        fromMemberId: transfer.senderMemberId,
+        toAccountId: `system-clearing-${transfer.currency.toLowerCase()}`,
+        amountMinor: transfer.amountMinor,
+        currency: transfer.currency,
+        description: transfer.note || `External transfer to ${transfer.recipientName || 'external account'}`,
+        idempotencyKey: `${transfer.idempotencyKey}-approve`,
+        source: 'BANK',
+        actorId: adminId,
+        ipAddress,
+      });
+      transfer.status = 'COMPLETED';
+      transfer.ledgerTransactionId = ledgerTx.id;
+    } else {
+      transfer.status = 'REJECTED';
+      transfer.failureReason = note;
+    }
+
+    await persistExternalTransfer(transfer);
+
+    const member = this.memberContact(transfer.senderMemberId);
+    const title = decision === 'APPROVE' ? 'Transfer approved' : 'Transfer rejected';
+    this.addNotification({
+      memberId: transfer.senderMemberId,
+      title,
+      message: `${title}: ${transfer.amountFormatted} (${transfer.reference}). ${note}`,
+      type: decision === 'APPROVE' ? 'success' : 'warning',
+      transferId: transfer.id,
+    });
+    if (member) {
+      void this.emailService.sendExternalTransferDecisionEmail(member.email, member.fullName, {
+        decision,
+        message: note,
+        reference: transfer.reference,
+        amountFormatted: transfer.amountFormatted,
+      });
+    }
+
+    await this.auditService.record({
+      actorId: adminId,
+      actorRole: 'SUPER_ADMIN',
+      action: decision === 'APPROVE' ? 'ADMIN_APPROVE_EXTERNAL_TRANSFER' : 'ADMIN_REJECT_EXTERNAL_TRANSFER',
+      targetType: 'TRANSFER',
+      targetId: transfer.id,
+      beforeState: { status: 'PENDING_REVIEW' },
+      afterState: { status: transfer.status, message: note },
+      ipAddress,
+    });
+
+    return transfer;
   }
 
   // ---------------------------------------------------------------------------

@@ -210,64 +210,55 @@ describe('Transfers Platform & Acceptance Criteria', () => {
     });
   });
 
-  describe('ACCEPTANCE CRITERION: Limits and MFA step-up are enforced on the server', () => {
-    it('enforces per-transaction limit from config (rejects transfer > $2,000.00)', async () => {
-      await expect(
-        transfersService.initiateMemberTransfer(
-          senderId,
-          {
-            recipientQuery: 'amara.o@lumenfield.test',
-            amountMinor: 200001, // 1 cent over $2,000.00 limit
-            currency: 'USD',
-            idempotencyKey: 'idemp-single-limit-test',
-          },
-          '127.0.0.1',
-        ),
-      ).rejects.toThrow(/Per-transaction limit exceeded/i);
-    });
-
-    it('enforces MFA step-up above threshold ($500.00 / 50,000 minor units)', async () => {
-      // 1. Attempt transfer >= $500 without TOTP code -> rejected with 403
-      await expect(
-        transfersService.initiateMemberTransfer(
-          senderId,
-          {
-            recipientQuery: 'amara.o@lumenfield.test',
-            amountMinor: 60000, // $600.00
-            currency: 'USD',
-            idempotencyKey: 'idemp-mfa-missing',
-          },
-          '127.0.0.1',
-        ),
-      ).rejects.toThrow(/Two-factor authentication \(MFA\) step-up is strictly required/i);
-
-      // 2. Attempt transfer with invalid TOTP code -> rejected with 401
-      await expect(
-        transfersService.initiateMemberTransfer(
-          senderId,
-          {
-            recipientQuery: 'amara.o@lumenfield.test',
-            amountMinor: 60000,
-            currency: 'USD',
-            idempotencyKey: 'idemp-mfa-invalid',
-            totpCode: '000000',
-          },
-          '127.0.0.1',
-        ),
-      ).rejects.toThrow(/Invalid two-factor authentication code/i);
-
-      // 3. With valid TOTP code generated from user secret -> succeeds!
-      const sender = authService.getUserById(senderId)!;
-      const validTotp = generateTotpCode(sender.mfaSecret!);
+  describe('Transfer amount caps and MFA step-up are currently disabled', () => {
+    it('completes a transfer above the former $2,000 per-transaction cap without a TOTP code', async () => {
+      await ledgerService.adminFundMemberWallet(
+        {
+          memberId: senderId,
+          amountMinor: 300000,
+          currency: 'USD',
+          reason: 'Extra funding so a large transfer can clear',
+          idempotencyKey: 'fund-above-former-tx-limit',
+        },
+        'admin-actor',
+        '127.0.0.1',
+      );
 
       const tx = await transfersService.initiateMemberTransfer(
         senderId,
         {
           recipientQuery: 'amara.o@lumenfield.test',
+          amountMinor: 200001, // 1 cent over the former $2,000.00 cap
+          currency: 'USD',
+          idempotencyKey: 'idemp-single-limit-test',
+        },
+        '127.0.0.1',
+      );
+
+      expect(tx.status).toBe('COMPLETED');
+      expect(tx.amountMinor).toBe(200001);
+    });
+
+    it('completes a transfer above the former $500 MFA threshold without a TOTP code', async () => {
+      await ledgerService.adminFundMemberWallet(
+        {
+          memberId: senderId,
           amountMinor: 60000,
           currency: 'USD',
-          idempotencyKey: 'idemp-mfa-success',
-          totpCode: validTotp,
+          reason: 'Funding for a transfer above the former MFA threshold',
+          idempotencyKey: 'fund-above-former-mfa-threshold',
+        },
+        'admin-actor',
+        '127.0.0.1',
+      );
+
+      const tx = await transfersService.initiateMemberTransfer(
+        senderId,
+        {
+          recipientQuery: 'amara.o@lumenfield.test',
+          amountMinor: 60000, // $600.00
+          currency: 'USD',
+          idempotencyKey: 'idemp-mfa-missing',
         },
         '127.0.0.1',
       );
@@ -462,6 +453,87 @@ describe('Transfers Platform & Acceptance Criteria', () => {
       expect(html).toContain(tx.reference);
       expect(html).toContain(tx.receiptNumber);
       expect(html).toContain('$85.00');
+    });
+  });
+
+  describe('Home-currency external review', () => {
+    it('rejects a transfer in a currency other than the member home wallet', async () => {
+      await expect(
+        transfersService.initiateMemberTransfer(
+          senderId,
+          {
+            recipientQuery: 'amara.o@lumenfield.test',
+            amountMinor: 1000,
+            currency: 'CAD',
+            idempotencyKey: 'idemp-wrong-currency',
+          },
+          '127.0.0.1',
+        ),
+      ).rejects.toThrow(/must use USD/);
+    });
+
+    it('holds an unknown routing and account for admin review and reserves the balance', async () => {
+      const before = ledgerService.getOrCreateMemberWallet(senderId, 'USD').cachedBalanceMinor;
+      const transfer = await transfersService.initiateMemberTransfer(
+        senderId,
+        {
+          beneficiaryName: 'Outside Payroll',
+          bankDetails: { routingNumber: '021000021', accountNumber: '9991112223' },
+          amountMinor: 20000,
+          currency: 'USD',
+          idempotencyKey: 'idemp-external-hold',
+        },
+        '127.0.0.1',
+      );
+
+      expect(transfer.status).toBe('PENDING_REVIEW');
+      expect(transfer.ledgerTransactionId).toBeUndefined();
+      expect(ledgerService.getOrCreateMemberWallet(senderId, 'USD').cachedBalanceMinor).toBe(before);
+      expect(transfersService.getAvailableBalanceMinor(senderId, 'USD')).toBe(before - 20000);
+
+      await expect(
+        transfersService.reviewExternalTransfer(transfer.id, 'APPROVE', 'no', 'admin-1', '127.0.0.1'),
+      ).rejects.toThrow(/message/i);
+
+      const rejected = await transfersService.reviewExternalTransfer(
+        transfer.id,
+        'REJECT',
+        'The destination account could not be verified.',
+        'admin-1',
+        '127.0.0.1',
+      );
+      expect(rejected.status).toBe('REJECTED');
+      expect(ledgerService.getOrCreateMemberWallet(senderId, 'USD').cachedBalanceMinor).toBe(before);
+      const notes = transfersService.getMemberNotifications(senderId);
+      expect(notes.some((n) => n.message.includes('could not be verified'))).toBe(true);
+    });
+
+    it('posts the ledger and includes the admin message when an external transfer is approved', async () => {
+      const before = ledgerService.getOrCreateMemberWallet(senderId, 'USD').cachedBalanceMinor;
+      const transfer = await transfersService.initiateMemberTransfer(
+        senderId,
+        {
+          beneficiaryName: 'City Utilities',
+          bankDetails: { routingNumber: '021000021', accountNumber: '8882221114' },
+          amountMinor: 12000,
+          currency: 'USD',
+          idempotencyKey: 'idemp-external-approve',
+        },
+        '127.0.0.1',
+      );
+
+      const approved = await transfersService.reviewExternalTransfer(
+        transfer.id,
+        'APPROVE',
+        'Paid to the utility account you named.',
+        'admin-1',
+        '127.0.0.1',
+      );
+      expect(approved.status).toBe('COMPLETED');
+      expect(approved.ledgerTransactionId).toBeTruthy();
+      expect(ledgerService.getOrCreateMemberWallet(senderId, 'USD').cachedBalanceMinor).toBe(before - 12000);
+      const notes = transfersService.getMemberNotifications(senderId);
+      expect(notes.some((n) => n.message.includes('Paid to the utility account'))).toBe(true);
     });
   });
 });

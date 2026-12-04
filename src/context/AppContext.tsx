@@ -136,6 +136,8 @@ interface AppContextType {
     recipient: string;
     amount: number;
     currency: Currency;
+    bankDetails?: Record<string, string>;
+    beneficiaryName?: string;
   }) => Promise<{ success: boolean; message: string }>;
 
   // Virtual Card State & API Actions
@@ -1693,16 +1695,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     recipient,
     amount,
     currency,
+    bankDetails,
+    beneficiaryName,
   }: {
     recipient: string;
     amount: number;
     currency: Currency;
+    bankDetails?: Record<string, string>;
+    beneficiaryName?: string;
   }): Promise<{ success: boolean; message: string }> => {
     if (!activeMember) {
       return { success: false, message: 'Please sign in to send money.' };
     }
-    if (!recipient.trim()) {
-      return { success: false, message: 'Please specify a recipient name or Lumenfield ID.' };
+    const hasBank = !!bankDetails && Object.values(bankDetails).some((value) => value.trim());
+    if (!recipient.trim() && !hasBank) {
+      return { success: false, message: 'Enter a recipient or the destination bank details.' };
     }
     if (!amount || amount <= 0) {
       return { success: false, message: 'Please enter a transfer amount greater than 0.' };
@@ -1728,10 +1735,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           Authorization: `Bearer ${authToken}`,
         },
         body: JSON.stringify({
-          recipientQuery: recipient.trim(),
+          recipientQuery: recipient.trim() || undefined,
+          beneficiaryName: beneficiaryName?.trim() || recipient.trim() || undefined,
+          bankDetails: hasBank ? bankDetails : undefined,
           amountMinor: Math.round(amount * 100),
           currency,
-          note: `P2P transfer to ${recipient.trim()}`,
+          note: `Transfer to ${beneficiaryName?.trim() || recipient.trim() || 'external account'}`,
           idempotencyKey: `idemp-p2p-${activeMember.id}-${Date.now()}`,
         }),
       });
@@ -1746,12 +1755,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       await fetchMemberWalletActivity(authToken);
-      showToast(
-        `Transferred ${currency} ${amount.toFixed(2)} to ${recipient} successfully!`,
-        'success',
+      const pending = Boolean(
+        (data as { pendingReview?: boolean }).pendingReview ||
+          (data as { transfer?: { status?: string } }).transfer?.status === 'PENDING_REVIEW',
       );
-      notifyTransferExecuted(recipient, `${currency} ${amount.toFixed(2)}`).catch(() => {});
-      return { success: true, message: 'Transfer completed successfully.' };
+      const message =
+        (data as { message?: string }).message ||
+        (pending
+          ? 'Transfer submitted for administrator review.'
+          : `Transferred ${currency} ${amount.toFixed(2)} to ${recipient} successfully!`);
+      showToast(message, pending ? 'info' : 'success');
+      if (!pending) {
+        notifyTransferExecuted(recipient || 'external account', `${currency} ${amount.toFixed(2)}`).catch(() => {});
+      }
+      return { success: true, message };
     } catch (err: any) {
       return {
         success: false,

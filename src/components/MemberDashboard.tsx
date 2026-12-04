@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useApp } from '../context/AppContext';
 import { LumenLogo } from './LumenLogo';
 import { Currency, MemberTab, Transaction } from '../types';
-import { resolveHomeCurrency, currencySymbol } from '@lumenfield/shared';
+import { resolveHomeCurrency, currencySymbol, resolveBankScheme } from '@lumenfield/shared';
 import {
   LayoutDashboard,
   Wallet,
@@ -14,7 +14,6 @@ import {
   Send,
   Download,
   CircleDollarSign,
-  ArrowUpFromLine,
   Car,
   Lock,
   Unlock,
@@ -90,6 +89,44 @@ const MEMBER_NAV_ITEMS: Array<{
 /** Primary mobile bottom-nav destinations (keep to 4 + More). Funding is featured. */
 const MEMBER_BOTTOM_TABS: MemberTab[] = ['overview', 'wallet', 'funding', 'cards'];
 
+const SEND_BANK_FIELDS: Record<string, Array<{ key: string; label: string; placeholder: string }>> = {
+  US_ABA: [
+    { key: 'routingNumber', label: 'Routing number', placeholder: '9-digit ABA routing number' },
+    { key: 'accountNumber', label: 'Account number', placeholder: 'Account number' },
+  ],
+  CA_EFT: [
+    { key: 'institutionNumber', label: 'Institution number', placeholder: '3 digits' },
+    { key: 'transitNumber', label: 'Transit number', placeholder: '5 digits' },
+    { key: 'accountNumber', label: 'Account number', placeholder: 'Account number' },
+  ],
+  GB_SORT: [
+    { key: 'sortCode', label: 'Sort code', placeholder: '20-00-00' },
+    { key: 'accountNumber', label: 'Account number', placeholder: '8 digits' },
+  ],
+  AU_BSB: [
+    { key: 'bsb', label: 'BSB', placeholder: '6 digits' },
+    { key: 'accountNumber', label: 'Account number', placeholder: 'Account number' },
+  ],
+  NZ_ACCOUNT: [{ key: 'accountNumber', label: 'Account number', placeholder: 'Account number' }],
+  MX_CLABE: [{ key: 'clabe', label: 'CLABE', placeholder: '18-digit CLABE' }],
+  IN_IFSC: [
+    { key: 'ifsc', label: 'IFSC', placeholder: 'IFSC code' },
+    { key: 'accountNumber', label: 'Account number', placeholder: 'Account number' },
+  ],
+  JP_ZENGIN: [
+    { key: 'bankCode', label: 'Bank code', placeholder: 'Bank code' },
+    { key: 'branchCode', label: 'Branch code', placeholder: 'Branch code' },
+    { key: 'accountNumber', label: 'Account number', placeholder: 'Account number' },
+  ],
+  IBAN: [
+    { key: 'iban', label: 'IBAN', placeholder: 'IBAN' },
+    { key: 'bic', label: 'BIC / SWIFT (optional)', placeholder: 'Optional' },
+  ],
+  LUMENFIELD_DOMESTIC: [
+    { key: 'accountNumber', label: 'Account reference', placeholder: 'Account number' },
+  ],
+};
+
 export const MemberDashboard: React.FC = () => {
   const prefersReducedMotion = usePrefersReducedMotion();
   const navIndicatorTransition = prefersReducedMotion
@@ -157,12 +194,26 @@ export const MemberDashboard: React.FC = () => {
   // Keep transfer/swap defaults aligned with the member's signup-country currency
   useEffect(() => {
     if (!activeMember) return;
-    setSendCurrency(homeCurrency);
-    setWithdrawCurrency(homeCurrency);
     setFundingCurrency(homeCurrency);
     setSwapFrom(homeCurrency);
     setSwapTo(otherCurrencies[0] || 'USD');
   }, [homeCurrency, activeMember?.id]);
+
+  useEffect(() => {
+    if (!authToken || currentUser?.role === 'SUPER_ADMIN') return;
+    let cancelled = false;
+    fetch('/transfers/notifications', {
+      headers: { Authorization: `Bearer ${authToken}` },
+    })
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => {
+        if (!cancelled) setAccountAlerts(Array.isArray(data) ? data : []);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [authToken, currentUser?.role, memberTab, transactions.length, alertsTick]);
 
   if (!activeMember || !currentUser) {
     return null;
@@ -286,10 +337,6 @@ export const MemberDashboard: React.FC = () => {
 
   // Modal states
   const [showSendModal, setShowSendModal] = useState<boolean>(false);
-  const [showWithdrawModal, setShowWithdrawModal] = useState<boolean>(false);
-  const [withdrawAmount, setWithdrawAmount] = useState<string>('');
-  const [withdrawCurrency, setWithdrawCurrency] = useState<Currency>('USD');
-  const [withdrawDestination, setWithdrawDestination] = useState<string>('ACH · Routing 021000021 · ••9401');
   const [showLoanModal, setShowLoanModal] = useState<boolean>(false);
   const [showDocUploadModal, setShowDocUploadModal] = useState<boolean>(false);
   const [selectedTx, setSelectedTx] = useState<Transaction | null>(null);
@@ -303,10 +350,14 @@ export const MemberDashboard: React.FC = () => {
   const [quickTo, setQuickTo] = useState<string>('');
   const [quickAmount, setQuickAmount] = useState<string>('');
 
-  // Send Money Modal form state
+  // Transfer modal form state
   const [sendRecipient, setSendRecipient] = useState<string>('');
   const [sendAmount, setSendAmount] = useState<string>('');
-  const [sendCurrency, setSendCurrency] = useState<Currency>('USD');
+  const [bankFields, setBankFields] = useState<Record<string, string>>({});
+  const [accountAlerts, setAccountAlerts] = useState<
+    Array<{ id: string; title: string; message: string; createdAt: string; type?: string }>
+  >([]);
+  const [alertsTick, setAlertsTick] = useState(0);
 
   // Convert/Swap state
   const [swapFrom, setSwapFrom] = useState<Currency>('USD');
@@ -349,11 +400,6 @@ export const MemberDashboard: React.FC = () => {
   const [isSubmittingKyc, setIsSubmittingKyc] = useState(false);
   const kycNeedsBothSides =
     kycType === 'drivers_license' || kycType === 'id_card' || kycType === 'residence_permit';
-
-  // External bank / rails form
-  const [bankRail, setBankRail] = useState<'ACH' | 'SEPA' | 'FASTER' | 'USDC'>('ACH');
-  const [bankAmount, setBankAmount] = useState('');
-  const [bankDestination, setBankDestination] = useState('');
 
   // Transaction filter
   const [txFilter, setTxFilter] = useState<'all' | 'completed' | 'pending'>('all');
@@ -412,7 +458,7 @@ export const MemberDashboard: React.FC = () => {
     const res = await sendTransfer({
       recipient: quickTo.trim(),
       amount: amt,
-      currency: 'USD',
+      currency: homeCurrency,
     });
     if (res.success) {
       setQuickTo('');
@@ -422,48 +468,35 @@ export const MemberDashboard: React.FC = () => {
     }
   };
 
+  const filledBankDetails = () =>
+    Object.fromEntries(
+      Object.entries(bankFields).filter(([, value]) => value.trim().length > 0),
+    );
+
   const handleModalSend = async () => {
     const amt = parseFloat(sendAmount);
     if (isNaN(amt) || amt <= 0) {
       showToast('Please enter a valid transfer amount.', 'warning');
       return;
     }
-    if (!sendRecipient.trim()) {
-      showToast('Enter a recipient name or member ID.', 'warning');
+    const details = filledBankDetails();
+    if (!sendRecipient.trim() && Object.keys(details).length === 0) {
+      showToast('Enter a recipient or the destination bank details.', 'warning');
       return;
     }
     const res = await sendTransfer({
       recipient: sendRecipient.trim(),
       amount: amt,
-      currency: sendCurrency,
+      currency: homeCurrency,
+      bankDetails: details,
+      beneficiaryName: sendRecipient.trim() || undefined,
     });
     if (res.success) {
+      setAlertsTick((tick) => tick + 1);
       setShowSendModal(false);
       setSendRecipient('');
       setSendAmount('');
-    } else {
-      showToast(res.message, 'warning');
-    }
-  };
-
-  const handleWithdraw = async () => {
-    const amt = parseFloat(withdrawAmount);
-    if (isNaN(amt) || amt <= 0) {
-      showToast('Enter a valid withdrawal amount.', 'warning');
-      return;
-    }
-    if (!withdrawDestination.trim()) {
-      showToast('Choose or enter a withdrawal destination.', 'warning');
-      return;
-    }
-    const res = await sendTransfer({
-      recipient: withdrawDestination.trim(),
-      amount: amt,
-      currency: withdrawCurrency,
-    });
-    if (res.success) {
-      setShowWithdrawModal(false);
-      setWithdrawAmount('');
+      setBankFields({});
     } else {
       showToast(res.message, 'warning');
     }
@@ -604,29 +637,31 @@ export const MemberDashboard: React.FC = () => {
     }
   };
 
-  const handleExternalRailTransfer = async () => {
-    const amt = parseFloat(bankAmount);
-    if (isNaN(amt) || amt <= 0) {
-      showToast('Enter a valid amount for the external transfer.', 'warning');
-      return;
-    }
-    if (!bankDestination.trim()) {
-      showToast('Enter a destination account, IBAN, or wallet address.', 'warning');
-      return;
-    }
-    // Member-to-member rail expects a Lumenfield member id/email — not IBAN/wallet labels
-    const res = await sendTransfer({
-      recipient: bankDestination.trim(),
-      amount: amt,
-      currency: bankRail === 'SEPA' ? 'EUR' : bankRail === 'FASTER' ? 'GBP' : 'USD',
-    });
-    if (res.success) {
-      setBankAmount('');
-      setBankDestination('');
-    } else {
-      showToast(res.message, 'warning');
-    }
-  };
+  const bankScheme = resolveBankScheme(activeMember.countryCode || currentUser.countryCode || 'US');
+  const bankFieldDefs = SEND_BANK_FIELDS[bankScheme] || SEND_BANK_FIELDS.LUMENFIELD_DOMESTIC;
+
+  const renderBankFields = () => (
+    <div className="flex flex-col gap-3">
+      <p className="text-[11px] text-[#4A5B60] leading-relaxed">
+        Bank details follow your {homeCurrency} account country. A match inside Lumenfield settles
+        immediately. Any other account stays pending until an administrator reviews it.
+      </p>
+      {bankFieldDefs.map((field) => (
+        <div key={field.key}>
+          <label className="text-xs font-semibold text-[#4A5B60]">{field.label}</label>
+          <input
+            type="text"
+            value={bankFields[field.key] || ''}
+            onChange={(e) =>
+              setBankFields((prev) => ({ ...prev, [field.key]: e.target.value }))
+            }
+            placeholder={field.placeholder}
+            className="w-full mt-1 p-3 border border-[#BCCAC8] rounded-xl text-sm font-mono"
+          />
+        </div>
+      ))}
+    </div>
+  );
 
   const activeLoanApp =
     loanApplications.find((l) => l.id === selectedLoanAppId) ||
@@ -836,7 +871,7 @@ export const MemberDashboard: React.FC = () => {
               <span className="text-[15px] text-[#4A5B60]">
                 {memberTab === 'overview' && 'Here is where your wallet stands today.'}
                 {memberTab === 'wallet' && 'Manage your fiat balances and exchange between currencies.'}
-                {memberTab === 'transfers' && 'Send instant P2P payments, initiate bank withdrawals, or view transfer rails.'}
+                {memberTab === 'transfers' && 'Send instant P2P payments or view transfer rails.'}
                 {memberTab === 'funding' && 'Ask Lumenfield to credit your wallet after a verified deposit or sandbox test credit.'}
                 {memberTab === 'loans' && 'Auto and mortgage loans with fixed terms and transparent payment schedules.'}
                 {memberTab === 'cards' && 'Virtual debit cards with instant freeze protection and custom limits.'}
@@ -912,27 +947,7 @@ export const MemberDashboard: React.FC = () => {
                       className="inline-flex items-center justify-center min-h-[44px] px-5 rounded-xl bg-[#F5B942] hover:bg-[#f0b033] text-[#0E1B1F] font-semibold text-sm transition-all shadow-xs cursor-pointer"
                     >
                       <Send className="w-3.5 h-3.5 mr-1.5" />
-                      Send money
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!activeMember.identityVerified && kycStatus !== 'APPROVED') {
-                          setMemberTab('documents');
-                          showToast(
-                            'Complete identity verification before withdrawing funds.',
-                            'info',
-                          );
-                          return;
-                        }
-                        setWithdrawAmount('');
-                        setWithdrawCurrency(homeCurrency);
-                        setShowWithdrawModal(true);
-                      }}
-                      className="inline-flex items-center justify-center min-h-[44px] px-4 rounded-xl border border-[#5E9A97] text-white hover:bg-white/10 font-semibold text-sm transition-all cursor-pointer"
-                    >
-                      <ArrowUpFromLine className="w-3.5 h-3.5 mr-1.5" />
-                      Withdraw
+                      Transfer
                     </button>
                     <button
                       type="button"
@@ -1185,7 +1200,7 @@ export const MemberDashboard: React.FC = () => {
 
                     <div className="flex flex-col gap-1.5">
                       <label htmlFor="qt-amt" className="text-xs font-semibold text-[#4A5B60]">
-                        Amount (USD)
+                        Amount ({homeCurrency})
                       </label>
                       <input
                         id="qt-amt"
@@ -1207,6 +1222,24 @@ export const MemberDashboard: React.FC = () => {
                     </button>
                   </div>
                 </div>
+              </div>
+
+              <div className="bg-white border border-[#DCE5E3] rounded-3xl p-6 shadow-xs flex flex-col gap-3">
+                <h2 className="font-display font-bold text-lg text-[#0E1B1F]">Account alerts</h2>
+                {accountAlerts.length === 0 ? (
+                  <p className="text-sm text-[#4A5B60]">
+                    Transfer decisions and messages from Lumenfield will appear here.
+                  </p>
+                ) : (
+                  <ul className="flex flex-col gap-2">
+                    {accountAlerts.slice(0, 6).map((alert) => (
+                      <li key={alert.id} className="rounded-xl border border-[#EDF2F1] bg-[#F4F7F6] p-3">
+                        <div className="text-sm font-semibold text-[#0E1B1F]">{alert.title}</div>
+                        <p className="text-xs text-[#4A5B60] mt-1 leading-relaxed">{alert.message}</p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             </div>
           )}
@@ -1590,9 +1623,11 @@ export const MemberDashboard: React.FC = () => {
                   </div>
                   <div>
                     <h3 className="font-display font-bold text-lg text-[#0E1B1F]">
-                      Member to Member Transfer
+                      Send money
                     </h3>
-                    <p className="text-xs text-[#4A5B60]">Instant settlement within Lumenfield</p>
+                    <p className="text-xs text-[#4A5B60]">
+                      Sends {homeCurrency} only. In-system recipients settle immediately.
+                    </p>
                   </div>
                 </div>
 
@@ -1608,31 +1643,17 @@ export const MemberDashboard: React.FC = () => {
                     />
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <label className="text-xs font-semibold text-[#4A5B60]">Amount</label>
-                      <input
-                        type="number"
-                        value={sendAmount}
-                        onChange={(e) => setSendAmount(e.target.value)}
-                        placeholder="0.00"
-                        className="w-full mt-1 p-3 border border-[#BCCAC8] rounded-xl text-sm font-mono"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-xs font-semibold text-[#4A5B60]">Currency</label>
-                      <select
-                        aria-label="Select currency for transfer"
-                        value={sendCurrency}
-                        onChange={(e) => setSendCurrency(e.target.value as Currency)}
-                        className="w-full mt-1 p-3 border border-[#BCCAC8] rounded-xl text-sm font-semibold bg-white"
-                      >
-                        <option value="USD">USD ($)</option>
-                        <option value="CAD">CAD (C$)</option>
-                        <option value="GBP">GBP (£)</option>
-                        <option value="EUR">EUR (€)</option>
-                      </select>
-                    </div>
+                  {renderBankFields()}
+
+                  <div>
+                    <label className="text-xs font-semibold text-[#4A5B60]">Amount ({homeCurrency})</label>
+                    <input
+                      type="number"
+                      value={sendAmount}
+                      onChange={(e) => setSendAmount(e.target.value)}
+                      placeholder="0.00"
+                      className="w-full mt-1 p-3 border border-[#BCCAC8] rounded-xl text-sm font-mono"
+                    />
                   </div>
 
                   <button
@@ -1645,79 +1666,15 @@ export const MemberDashboard: React.FC = () => {
                 </div>
               </div>
 
-              {/* External Bank & Clearing Rails */}
-              <div className="bg-white border border-[#DCE5E3] rounded-3xl p-7 shadow-xs flex flex-col gap-5">
-                <div className="flex items-center gap-2">
-                  <div className="w-10 h-10 rounded-xl bg-[#FFF1CC] flex items-center justify-center text-[#5A4100]">
-                    <Landmark className="w-5 h-5 text-[#5A4100]" />
-                  </div>
-                  <div>
-                    <h3 className="font-display font-bold text-lg text-[#0E1B1F]">
-                      External Bank & Clearing Rails
-                    </h3>
-                    <p className="text-xs text-[#4A5B60]">ACH, SEPA, Faster Payments & Crypto</p>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap gap-2">
-                  {(['ACH', 'SEPA', 'FASTER', 'USDC'] as const).map((rail) => (
-                    <button
-                      key={rail}
-                      type="button"
-                      onClick={() => setBankRail(rail)}
-                      className={`px-3 py-2 rounded-xl text-xs font-semibold border transition cursor-pointer min-h-[40px] ${
-                        bankRail === rail
-                          ? 'bg-[#0A3D3F] text-white border-[#0A3D3F]'
-                          : 'bg-[#F4F7F6] text-[#0E1B1F] border-[#DCE5E3] hover:bg-[#E3F3F1]'
-                      }`}
-                    >
-                      {rail === 'FASTER' ? 'Faster Payments' : rail}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="text-xs font-semibold text-[#4A5B60]">
-                      Destination ({bankRail === 'USDC' ? 'wallet address' : 'account / IBAN'})
-                    </label>
-                    <input
-                      type="text"
-                      value={bankDestination}
-                      onChange={(e) => setBankDestination(e.target.value)}
-                      placeholder={
-                        bankRail === 'USDC'
-                          ? '0x…'
-                          : bankRail === 'SEPA'
-                          ? 'IBAN'
-                          : 'Account number'
-                      }
-                      className="w-full mt-1 p-3 border border-[#BCCAC8] rounded-xl text-sm"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-xs font-semibold text-[#4A5B60]">Amount</label>
-                    <input
-                      type="number"
-                      value={bankAmount}
-                      onChange={(e) => setBankAmount(e.target.value)}
-                      placeholder="0.00"
-                      className="w-full mt-1 p-3 border border-[#BCCAC8] rounded-xl text-sm font-mono"
-                    />
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleExternalRailTransfer}
-                  className="py-3.5 px-4 rounded-xl bg-[#0A3D3F] hover:bg-[#0F5557] text-white font-semibold text-sm transition-all cursor-pointer"
-                >
-                  Initiate {bankRail === 'FASTER' ? 'Faster Payments' : bankRail} transfer
-                </button>
-
-                <div className="p-4 bg-[#FFF1CC] rounded-xl border border-[#F0D58A] text-xs text-[#5A4100] leading-relaxed">
-                  Debits your wallet balance and records the outbound rail transfer in activity history.
-                </div>
+              <div className="bg-white border border-[#DCE5E3] rounded-3xl p-7 shadow-xs flex flex-col gap-3">
+                <h3 className="font-display font-bold text-lg text-[#0E1B1F]">
+                  Accounts outside Lumenfield
+                </h3>
+                <p className="text-sm text-[#4A5B60] leading-relaxed">
+                  Enter the bank details in Send money. If the routing number, sort code, or account
+                  is not already a Lumenfield member, the transfer stays pending until an
+                  administrator approves or rejects it and sends you a message.
+                </p>
               </div>
             </div>
           )}
@@ -2343,14 +2300,14 @@ export const MemberDashboard: React.FC = () => {
       {/* 1. SEND MONEY MODAL */}
       {showSendModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 border border-[#DCE5E3] shadow-2xl flex flex-col gap-5">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 border border-[#DCE5E3] shadow-2xl flex flex-col gap-5 max-h-[90vh] overflow-y-auto">
             <div className="flex items-start justify-between">
-              <h3 className="font-display font-bold text-xl text-[#0E1B1F]">Send Money</h3>
+              <h3 className="font-display font-bold text-xl text-[#0E1B1F]">Transfer</h3>
               <button
                 type="button"
                 onClick={() => setShowSendModal(false)}
                 className="p-2 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer min-h-[44px] min-w-[44px] flex items-center justify-center"
-                aria-label="Close Send Money modal"
+                aria-label="Close Transfer modal"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -2368,38 +2325,24 @@ export const MemberDashboard: React.FC = () => {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-xs font-semibold text-[#4A5B60]">Amount</label>
-                  <input
-                    type="number"
-                    value={sendAmount}
-                    onChange={(e) => setSendAmount(e.target.value)}
-                    placeholder="0.00"
-                    className="w-full mt-1 p-3 border border-[#BCCAC8] rounded-xl text-sm font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-semibold text-[#4A5B60]">Currency</label>
-                  <select
-                    aria-label="Select currency"
-                    value={sendCurrency}
-                    onChange={(e) => setSendCurrency(e.target.value as Currency)}
-                    className="w-full mt-1 p-3 border border-[#BCCAC8] rounded-xl text-sm font-semibold bg-white"
-                  >
-                    <option value="USD">USD ($)</option>
-                    <option value="CAD">CAD (C$)</option>
-                    <option value="GBP">GBP (£)</option>
-                    <option value="EUR">EUR (€)</option>
-                  </select>
-                </div>
+              {renderBankFields()}
+
+              <div>
+                <label className="text-xs font-semibold text-[#4A5B60]">Amount ({homeCurrency})</label>
+                <input
+                  type="number"
+                  value={sendAmount}
+                  onChange={(e) => setSendAmount(e.target.value)}
+                  placeholder="0.00"
+                  className="w-full mt-1 p-3 border border-[#BCCAC8] rounded-xl text-sm font-mono"
+                />
               </div>
 
               <div className="p-3 bg-[#F4F7F6] rounded-xl text-xs text-[#4A5B60]">
-                Available {sendCurrency}:{' '}
+                Available {homeCurrency}:{' '}
                 <strong>
-                  {sendCurrency === 'USD' ? '$' : sendCurrency === 'CAD' ? 'C$' : sendCurrency === 'GBP' ? '£' : '€'}
-                  {activeMember.wallets[sendCurrency].toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                  {homeSymbol}
+                  {(activeMember.wallets[homeCurrency] || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
                 </strong>
               </div>
 
@@ -2424,111 +2367,7 @@ export const MemberDashboard: React.FC = () => {
         </div>
       )}
 
-      {/* 2. WITHDRAW MODAL */}
-      {showWithdrawModal && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 border border-[#DCE5E3] shadow-2xl flex flex-col gap-5">
-            <div className="flex items-start justify-between">
-              <div>
-                <span className="text-xs font-bold text-[#0F766E] uppercase tracking-wider">
-                  Cash out
-                </span>
-                <h3 className="font-display font-bold text-xl text-[#0E1B1F] mt-0.5">
-                  Withdraw to bank
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowWithdrawModal(false)}
-                className="p-2 rounded-lg hover:bg-slate-100 text-slate-500 cursor-pointer min-h-[44px] min-w-[44px] flex items-center justify-center"
-                aria-label="Close Withdraw modal"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="flex flex-col gap-3">
-              <div>
-                <label className="text-xs font-semibold text-[#4A5B60]">Destination account</label>
-                <select
-                  aria-label="Withdrawal destination"
-                  value={withdrawDestination}
-                  onChange={(e) => setWithdrawDestination(e.target.value)}
-                  className="w-full mt-1 p-3 border border-[#BCCAC8] rounded-xl text-sm bg-white"
-                >
-                  <option value="ACH · Routing 021000021 · ••9401">
-                    ACH · Routing 021000021 · ••9401
-                  </option>
-                  <option value="SEPA · IBAN ••4821">SEPA · IBAN ••4821</option>
-                  <option value="Faster Payments · ••1190">Faster Payments · ••1190</option>
-                </select>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-xs font-semibold text-[#4A5B60]">Amount</label>
-                  <input
-                    type="number"
-                    value={withdrawAmount}
-                    onChange={(e) => setWithdrawAmount(e.target.value)}
-                    placeholder="0.00"
-                    className="w-full mt-1 p-3 border border-[#BCCAC8] rounded-xl text-sm font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="text-xs font-semibold text-[#4A5B60]">Currency</label>
-                  <select
-                    aria-label="Withdrawal currency"
-                    value={withdrawCurrency}
-                    onChange={(e) => setWithdrawCurrency(e.target.value as Currency)}
-                    className="w-full mt-1 p-3 border border-[#BCCAC8] rounded-xl text-sm font-semibold bg-white"
-                  >
-                    <option value="USD">USD ($)</option>
-                    <option value="CAD">CAD (C$)</option>
-                    <option value="GBP">GBP (£)</option>
-                    <option value="EUR">EUR (€)</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="text-xs text-[#4A5B60]">
-                Available:{' '}
-                <strong>
-                  {withdrawCurrency === 'USD'
-                    ? '$'
-                    : withdrawCurrency === 'CAD'
-                    ? 'C$'
-                    : withdrawCurrency === 'GBP'
-                    ? '£'
-                    : '€'}
-                  {activeMember.wallets[withdrawCurrency].toLocaleString('en-US', {
-                    minimumFractionDigits: 2,
-                  })}
-                </strong>
-              </div>
-
-              <div className="flex gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={handleWithdraw}
-                  className="flex-1 py-3 rounded-xl bg-[#0A3D3F] hover:bg-[#0F5557] text-white font-semibold text-sm cursor-pointer"
-                >
-                  Confirm withdrawal
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowWithdrawModal(false)}
-                  className="px-4 py-3 rounded-xl border border-[#BCCAC8] text-sm font-semibold hover:bg-slate-50 cursor-pointer"
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* 3. LOAN APPLICATION MODAL */}
+      {/* 2. LOAN APPLICATION MODAL */}
       {showLoanModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 border border-[#DCE5E3] shadow-2xl flex flex-col gap-5 max-h-[90vh] overflow-y-auto">

@@ -325,6 +325,67 @@ export const AdminPortal: React.FC = () => {
     }>
   >([]);
   const [reviewingFundingId, setReviewingFundingId] = useState<string | null>(null);
+  const [pendingExternalTransfers, setPendingExternalTransfers] = useState<
+    Array<{
+      id: string;
+      reference: string;
+      senderName?: string;
+      senderEmail?: string;
+      recipientName?: string;
+      amountFormatted: string;
+      currency: string;
+      beneficiaryDetails?: Record<string, string>;
+    }>
+  >([]);
+  const [externalMessages, setExternalMessages] = useState<Record<string, string>>({});
+  const [reviewingTransferId, setReviewingTransferId] = useState<string | null>(null);
+
+  const refreshExternalTransfers = async () => {
+    if (!authToken) return;
+    try {
+      const res = await fetch('/admin/transfers/pending', {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      const text = await res.text();
+      if (!res.ok || !text) return;
+      const data = JSON.parse(text);
+      setPendingExternalTransfers(Array.isArray(data.transfers) ? data.transfers : []);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  const reviewExternalTransfer = async (id: string, decision: 'APPROVE' | 'REJECT') => {
+    if (!authToken) return;
+    const message = (externalMessages[id] || '').trim();
+    if (message.length < 3) {
+      showToast('Enter a message the member will receive before you approve or reject.', 'warning');
+      return;
+    }
+    setReviewingTransferId(id);
+    try {
+      const res = await fetch(`/admin/transfers/${id}/review`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({ decision, message }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast((data as { message?: string }).message || 'Could not review transfer.', 'warning');
+        return;
+      }
+      showToast((data as { message?: string }).message || 'Transfer reviewed.', 'success');
+      setExternalMessages((prev) => ({ ...prev, [id]: '' }));
+      await refreshExternalTransfers();
+    } catch {
+      showToast('Could not review transfer.', 'warning');
+    } finally {
+      setReviewingTransferId(null);
+    }
+  };
 
   const refreshFundingRequests = async () => {
     if (!authToken) return;
@@ -348,6 +409,7 @@ export const AdminPortal: React.FC = () => {
     void fetchAdminDashboardStats(authToken);
     if (adminTab === 'fund_wallet') {
       void refreshFundingRequests();
+      void refreshExternalTransfers();
     }
     if (adminTab === 'ledger') {
       void fetchAdminLedger(authToken);
@@ -966,6 +1028,85 @@ export const AdminPortal: React.FC = () => {
                   </div>
                 </div>
               )}
+
+              <div className="bg-white border border-[#DCE5E3] rounded-3xl p-6 shadow-xs flex flex-col gap-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-display font-bold text-lg text-[#0E1B1F]">
+                      Pending external transfers
+                    </h3>
+                    <p className="text-xs text-[#4A5B60] mt-0.5">
+                      Write a message the member will see in account alerts and by email, then approve or reject.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void refreshExternalTransfers()}
+                    className="text-xs font-semibold text-[#0A3D3F] hover:underline cursor-pointer"
+                  >
+                    Refresh
+                  </button>
+                </div>
+                {pendingExternalTransfers.length === 0 ? (
+                  <p className="text-sm text-[#4A5B60]">No transfers are waiting for review.</p>
+                ) : (
+                  <div className="flex flex-col gap-4">
+                    {pendingExternalTransfers.map((transfer) => {
+                      const details = transfer.beneficiaryDetails || {};
+                      const coords = Object.entries(details)
+                        .filter(([key, value]) => key !== 'countryCode' && String(value || '').trim())
+                        .map(([key, value]) => `${key}: ${value}`)
+                        .join(' · ');
+                      const message = externalMessages[transfer.id] || '';
+                      const busy = reviewingTransferId === transfer.id;
+                      return (
+                        <div key={transfer.id} className="border border-[#EDF2F1] rounded-2xl p-4 flex flex-col gap-3">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div>
+                              <div className="font-semibold text-[#0E1B1F]">
+                                {transfer.senderName || 'Member'} → {transfer.recipientName || 'External account'}
+                              </div>
+                              <div className="text-[11px] text-[#8FA5A3] font-mono">{transfer.senderEmail}</div>
+                            </div>
+                            <div className="font-mono font-semibold text-sm">{transfer.amountFormatted}</div>
+                          </div>
+                          <p className="text-xs text-[#4A5B60] break-all">{coords || transfer.reference}</p>
+                          <label className="text-xs font-semibold text-[#4A5B60]">
+                            Message to member
+                            <textarea
+                              value={message}
+                              onChange={(e) =>
+                                setExternalMessages((prev) => ({ ...prev, [transfer.id]: e.target.value }))
+                              }
+                              rows={3}
+                              placeholder="Explain why this transfer is approved or rejected."
+                              className="mt-1 w-full p-3 border border-[#BCCAC8] rounded-xl text-sm font-normal"
+                            />
+                          </label>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              disabled={busy || message.trim().length < 3}
+                              onClick={() => void reviewExternalTransfer(transfer.id, 'APPROVE')}
+                              className="px-3 py-1.5 rounded-lg bg-[#0A3D3F] text-white text-xs font-semibold hover:bg-[#0F5557] disabled:opacity-60 cursor-pointer"
+                            >
+                              Approve
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy || message.trim().length < 3}
+                              onClick={() => void reviewExternalTransfer(transfer.id, 'REJECT')}
+                              className="px-3 py-1.5 rounded-lg border border-[#BCCAC8] text-xs font-semibold hover:bg-slate-50 disabled:opacity-60 cursor-pointer"
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
 
             <div className="flex flex-col lg:flex-row gap-5 items-start">
               {/* Left Column: The Interactive Form (Flex 3) */}

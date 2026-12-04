@@ -6,6 +6,7 @@ import {
   BankTransferInputSchema,
   CryptoTransferInputSchema,
   RecipientLookupSchema,
+  ReviewExternalTransferSchema,
   CryptoNetwork,
 } from '@lumenfield/shared';
 
@@ -240,6 +241,45 @@ export class TransfersController {
       res.json({
         success: true,
         message: `Flagged transfer ${action === 'APPROVE' ? 'cleared' : 'rejected'}.`,
+        transfer,
+      });
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  getPendingExternalTransfers = async (_req: Request, res: Response, next: NextFunction) => {
+    try {
+      const transfers = await this.transfersService.getPendingExternalTransfers();
+      res.json({ transfers });
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  reviewExternalTransfer = async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const parsed = ReviewExternalTransferSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          message: parsed.error.issues[0]?.message || 'A message to the member is required.',
+        });
+        return;
+      }
+      const ip = (req.ip || '127.0.0.1').toString();
+      const transfer = await this.transfersService.reviewExternalTransfer(
+        req.params.id,
+        parsed.data.decision,
+        parsed.data.message,
+        req.user!.id,
+        ip,
+      );
+      res.json({
+        success: true,
+        message:
+          parsed.data.decision === 'APPROVE'
+            ? 'Transfer approved and the member has been notified.'
+            : 'Transfer rejected and the member has been notified.',
         transfer,
       });
     } catch (err) {

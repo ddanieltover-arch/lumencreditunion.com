@@ -184,6 +184,57 @@ export function transferFlagRejectedEmail(
   });
 }
 
+export function externalTransferPendingEmail(
+  base: Base,
+  details: { amountFormatted: string; beneficiary: string; reference: string },
+): RenderedEmail {
+  return buildEmail('Transfer pending review', {
+    ...base,
+    preheader: `Your transfer of ${details.amountFormatted} is waiting for review.`,
+    headline: 'Transfer pending review',
+    greetingName: base.fullName,
+    paragraphs: [
+      `Your transfer of ${details.amountFormatted} to ${details.beneficiary} is waiting for an administrator. The amount is reserved until a decision is made.`,
+    ],
+    details: [
+      { label: 'Amount', value: details.amountFormatted },
+      { label: 'Beneficiary', value: details.beneficiary },
+      { label: 'Reference', value: details.reference },
+    ],
+    cta: { label: 'View account', url: `${base.appUrl}/` },
+  });
+}
+
+export function externalTransferDecisionEmail(
+  base: Base,
+  details: {
+    decision: 'APPROVE' | 'REJECT';
+    message: string;
+    reference: string;
+    amountFormatted: string;
+  },
+): RenderedEmail {
+  const approved = details.decision === 'APPROVE';
+  return buildEmail(approved ? 'Transfer approved' : 'Transfer rejected', {
+    ...base,
+    preheader: details.message,
+    headline: approved ? 'Transfer approved' : 'Transfer rejected',
+    greetingName: base.fullName,
+    paragraphs: [
+      approved
+        ? `An administrator approved your transfer of ${details.amountFormatted}.`
+        : `An administrator rejected your transfer of ${details.amountFormatted}. The reserved amount has been released.`,
+      details.message,
+    ],
+    details: [
+      { label: 'Amount', value: details.amountFormatted },
+      { label: 'Reference', value: details.reference },
+      { label: 'Message', value: details.message },
+    ],
+    cta: { label: 'View account', url: `${base.appUrl}/` },
+  });
+}
+
 export function cryptoDepositEmail(
   base: Base,
   details: { amountFormatted: string; network: string },

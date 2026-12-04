@@ -5,7 +5,15 @@ export type { SupportedCurrency } from '../money';
 export const TransferTypeSchema = z.enum(['MEMBER_TO_MEMBER', 'BANK_PAYOUT', 'CRYPTO_WITHDRAWAL', 'CRYPTO_DEPOSIT']);
 export type TransferType = z.infer<typeof TransferTypeSchema>;
 
-export const TransferStatusSchema = z.enum(['PENDING', 'PROCESSING', 'COMPLETED', 'FAILED', 'FLAGGED']);
+export const TransferStatusSchema = z.enum([
+  'PENDING',
+  'PENDING_REVIEW',
+  'PROCESSING',
+  'COMPLETED',
+  'FAILED',
+  'REJECTED',
+  'FLAGGED',
+]);
 export type TransferStatus = z.infer<typeof TransferStatusSchema>;
 
 export const CryptoNetworkSchema = z.enum(['BTC', 'ETH', 'SOL', 'USDC_SEPOLIA']);
@@ -88,15 +96,36 @@ export const RecipientLookupSchema = z.object({
 });
 export type RecipientLookupInput = z.infer<typeof RecipientLookupSchema>;
 
-export const MemberTransferInputSchema = z.object({
-  recipientQuery: z.string().min(1, 'Recipient ID or email is required'),
-  amountMinor: z.number().int().positive('Transfer amount must be a positive integer in minor units'),
-  currency: SupportedCurrencySchema,
-  note: z.string().max(255).optional(),
-  idempotencyKey: z.string().min(8, 'Idempotency key must be at least 8 characters').max(128),
-  totpCode: z.string().length(6, 'TOTP code must be 6 digits').optional(),
-});
+export const MemberTransferInputSchema = z
+  .object({
+    recipientQuery: z.string().min(1, 'Recipient ID or email is required').optional(),
+    beneficiaryName: z.string().min(2).max(100).optional(),
+    bankDetails: z.record(z.string(), z.any()).optional(),
+    amountMinor: z.number().int().positive('Transfer amount must be a positive integer in minor units'),
+    currency: SupportedCurrencySchema,
+    note: z.string().max(255).optional(),
+    idempotencyKey: z.string().min(8, 'Idempotency key must be at least 8 characters').max(128),
+    totpCode: z.string().length(6, 'TOTP code must be 6 digits').optional(),
+  })
+  .superRefine((data, ctx) => {
+    const hasQuery = !!data.recipientQuery?.trim();
+    const details = data.bankDetails || {};
+    const hasBank = Object.values(details).some((value) => String(value ?? '').trim().length > 0);
+    if (!hasQuery && !hasBank) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Enter a recipient or the destination bank details.',
+        path: ['recipientQuery'],
+      });
+    }
+  });
 export type MemberTransferInput = z.infer<typeof MemberTransferInputSchema>;
+
+export const ReviewExternalTransferSchema = z.object({
+  decision: z.enum(['APPROVE', 'REJECT']),
+  message: z.string().trim().min(3, 'A message to the member is required').max(1000),
+});
+export type ReviewExternalTransferInput = z.infer<typeof ReviewExternalTransferSchema>;
 
 export const BankTransferInputSchema = z.object({
   beneficiaryId: z.string().min(1, 'Beneficiary ID is required'),

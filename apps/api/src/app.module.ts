@@ -1544,6 +1544,8 @@ export function createApiApp(
           req.user!.id,
           {
             recipientQuery,
+            beneficiaryName: req.body.beneficiaryName,
+            bankDetails: req.body.bankDetails,
             amountMinor: req.body.amountMinor,
             currency: req.body.currency,
             note: req.body.note,
@@ -1552,9 +1554,13 @@ export function createApiApp(
           },
           ip,
         );
+        const pendingReview = transfer.status === 'PENDING_REVIEW';
         res.status(201).json({
           success: true,
-          message: 'Transfer processed successfully.',
+          pendingReview,
+          message: pendingReview
+            ? 'Transfer submitted for administrator review. The amount is reserved until a decision is made.'
+            : 'Transfer processed successfully.',
           transaction: transfer,
           transfer,
         });
@@ -1670,6 +1676,18 @@ export function createApiApp(
     authenticateJwt,
     requireRole(['SUPER_ADMIN']),
     transfersController.adjudicateFlaggedTransfer,
+  );
+  app.get(
+    '/admin/transfers/pending',
+    authenticateJwt,
+    requireRole(['SUPER_ADMIN']),
+    transfersController.getPendingExternalTransfers,
+  );
+  app.post(
+    '/admin/transfers/:id/review',
+    authenticateJwt,
+    requireRole(['SUPER_ADMIN']),
+    transfersController.reviewExternalTransfer,
   );
 
   // ---------------------------------------------------------------------------

@@ -438,6 +438,33 @@ export class EmailService {
     );
   }
 
+  async sendExternalTransferPendingEmail(
+    to: string,
+    fullName: string,
+    details: { amountFormatted: string; beneficiary: string; reference: string },
+  ) {
+    return this.deliver(
+      to,
+      transfersTpl.externalTransferPendingEmail(this.base(fullName), details),
+    );
+  }
+
+  async sendExternalTransferDecisionEmail(
+    to: string,
+    fullName: string,
+    details: {
+      decision: 'APPROVE' | 'REJECT';
+      message: string;
+      reference: string;
+      amountFormatted: string;
+    },
+  ) {
+    return this.deliver(
+      to,
+      transfersTpl.externalTransferDecisionEmail(this.base(fullName), details),
+    );
+  }
+
   async sendAdminFlaggedTransferEmail(details: {
     amountFormatted: string;
     reference: string;
