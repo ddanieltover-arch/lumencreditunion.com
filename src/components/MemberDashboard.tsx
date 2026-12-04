@@ -355,8 +355,7 @@ export const MemberDashboard: React.FC = () => {
   const [quickTo, setQuickTo] = useState<string>('');
   const [quickAmount, setQuickAmount] = useState<string>('');
 
-  // Transfer modal form state
-  const [sendRecipient, setSendRecipient] = useState<string>('');
+  // Transfer form state
   const [sendAmount, setSendAmount] = useState<string>('');
   const [bankFields, setBankFields] = useState<Record<string, string>>({});
 
@@ -476,26 +475,28 @@ export const MemberDashboard: React.FC = () => {
 
   const handleModalSend = async () => {
     const amt = parseFloat(sendAmount);
-    if (isNaN(amt) || amt <= 0) {
-      showToast('Please enter a valid transfer amount.', 'warning');
-      return;
-    }
-    const details = filledBankDetails();
-    if (!sendRecipient.trim() && Object.keys(details).length === 0) {
-      showToast('Enter a recipient or the destination bank details.', 'warning');
+    const amountInvalid = isNaN(amt) || amt <= 0;
+    const missingFields = bankFieldDefs.filter(
+      (field) =>
+        !field.label.toLowerCase().includes('optional') && !(bankFields[field.key] || '').trim(),
+    );
+    if (amountInvalid || missingFields.length > 0) {
+      const parts = [
+        ...missingFields.map((field) => field.label.toLowerCase()),
+        ...(amountInvalid ? ['amount'] : []),
+      ];
+      showToast(`Enter ${parts.join(', ')} before sending.`, 'warning');
       return;
     }
     const res = await sendTransfer({
-      recipient: sendRecipient.trim(),
+      recipient: '',
       amount: amt,
       currency: homeCurrency,
-      bankDetails: details,
-      beneficiaryName: sendRecipient.trim() || undefined,
+      bankDetails: filledBankDetails(),
     });
     if (res.success) {
       setAlertsTick((tick) => tick + 1);
       setShowSendModal(false);
-      setSendRecipient('');
       setSendAmount('');
       setBankFields({});
     } else {
@@ -653,6 +654,7 @@ export const MemberDashboard: React.FC = () => {
               setBankFields((prev) => ({ ...prev, [field.key]: e.target.value }))
             }
             placeholder={field.placeholder}
+            required={!field.label.toLowerCase().includes('optional')}
             className="w-full mt-1 p-3 border border-[#BCCAC8] rounded-xl text-sm font-mono"
           />
         </div>
@@ -1629,17 +1631,6 @@ export const MemberDashboard: React.FC = () => {
                 </div>
 
                 <div className="flex flex-col gap-3">
-                  <div>
-                    <label className="text-xs font-semibold text-[#4A5B60]">Recipient</label>
-                    <input
-                      type="text"
-                      value={sendRecipient}
-                      onChange={(e) => setSendRecipient(e.target.value)}
-                      placeholder="e.g. name, email, or account number"
-                      className="w-full mt-1 p-3 border border-[#BCCAC8] rounded-xl text-sm"
-                    />
-                  </div>
-
                   {renderBankFields()}
 
                   <div>
@@ -1649,6 +1640,9 @@ export const MemberDashboard: React.FC = () => {
                       value={sendAmount}
                       onChange={(e) => setSendAmount(e.target.value)}
                       placeholder="0.00"
+                      required
+                      min="0.01"
+                      step="0.01"
                       className="w-full mt-1 p-3 border border-[#BCCAC8] rounded-xl text-sm font-mono"
                     />
                   </div>
@@ -2311,17 +2305,6 @@ export const MemberDashboard: React.FC = () => {
             </div>
 
             <div className="flex flex-col gap-3">
-              <div>
-                <label className="text-xs font-semibold text-[#4A5B60]">Recipient</label>
-                <input
-                  type="text"
-                  value={sendRecipient}
-                  onChange={(e) => setSendRecipient(e.target.value)}
-                  placeholder="e.g. name, email, or account number"
-                  className="w-full mt-1 p-3 border border-[#BCCAC8] rounded-xl text-sm"
-                />
-              </div>
-
               {renderBankFields()}
 
               <div>
@@ -2331,6 +2314,9 @@ export const MemberDashboard: React.FC = () => {
                   value={sendAmount}
                   onChange={(e) => setSendAmount(e.target.value)}
                   placeholder="0.00"
+                  required
+                  min="0.01"
+                  step="0.01"
                   className="w-full mt-1 p-3 border border-[#BCCAC8] rounded-xl text-sm font-mono"
                 />
               </div>

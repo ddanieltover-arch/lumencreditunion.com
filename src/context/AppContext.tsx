@@ -1763,7 +1763,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         (data as { message?: string }).message ||
         (pending
           ? 'Transfer submitted for administrator review.'
-          : `Transferred ${currency} ${amount.toFixed(2)} to ${recipient} successfully!`);
+          : `Transferred ${currency} ${amount.toFixed(2)} to ${recipient.trim() || 'the destination account'} successfully!`);
       showToast(message, pending ? 'info' : 'success');
       if (!pending) {
         notifyTransferExecuted(recipient || 'external account', `${currency} ${amount.toFixed(2)}`).catch(() => {});
