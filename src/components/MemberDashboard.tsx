@@ -643,10 +643,6 @@ export const MemberDashboard: React.FC = () => {
 
   const renderBankFields = () => (
     <div className="flex flex-col gap-3">
-      <p className="text-[11px] text-[#4A5B60] leading-relaxed">
-        Bank details follow your {homeCurrency} account country. A match inside Lumenfield settles
-        immediately. Any other account stays pending until an administrator reviews it.
-      </p>
       {bankFieldDefs.map((field) => (
         <div key={field.key}>
           <label className="text-xs font-semibold text-[#4A5B60]">{field.label}</label>
