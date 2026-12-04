@@ -1656,17 +1656,6 @@ export const MemberDashboard: React.FC = () => {
                   </button>
                 </div>
               </div>
-
-              <div className="bg-white border border-[#DCE5E3] rounded-3xl p-7 shadow-xs flex flex-col gap-3">
-                <h3 className="font-display font-bold text-lg text-[#0E1B1F]">
-                  Accounts outside Lumenfield
-                </h3>
-                <p className="text-sm text-[#4A5B60] leading-relaxed">
-                  Enter the bank details in Send money. If the routing number, sort code, or account
-                  is not already a Lumenfield member, the transfer stays pending until an
-                  administrator approves or rejects it and sends you a message.
-                </p>
-              </div>
             </div>
           )}
 
