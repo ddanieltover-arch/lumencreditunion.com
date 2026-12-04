@@ -199,6 +199,11 @@ export const MemberDashboard: React.FC = () => {
     setSwapTo(otherCurrencies[0] || 'USD');
   }, [homeCurrency, activeMember?.id]);
 
+  const [accountAlerts, setAccountAlerts] = useState<
+    Array<{ id: string; title: string; message: string; createdAt: string; type?: string }>
+  >([]);
+  const [alertsTick, setAlertsTick] = useState(0);
+
   useEffect(() => {
     if (!authToken || currentUser?.role === 'SUPER_ADMIN') return;
     let cancelled = false;
@@ -354,10 +359,6 @@ export const MemberDashboard: React.FC = () => {
   const [sendRecipient, setSendRecipient] = useState<string>('');
   const [sendAmount, setSendAmount] = useState<string>('');
   const [bankFields, setBankFields] = useState<Record<string, string>>({});
-  const [accountAlerts, setAccountAlerts] = useState<
-    Array<{ id: string; title: string; message: string; createdAt: string; type?: string }>
-  >([]);
-  const [alertsTick, setAlertsTick] = useState(0);
 
   // Convert/Swap state
   const [swapFrom, setSwapFrom] = useState<Currency>('USD');
