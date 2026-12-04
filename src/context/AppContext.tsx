@@ -632,11 +632,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const created = row.createdAt ? new Date(row.createdAt) : new Date();
         const statusRaw = String(row.status || 'POSTED').toUpperCase();
         const status: Transaction['status'] =
-          statusRaw === 'POSTED'
+          statusRaw === 'POSTED' || statusRaw === 'COMPLETED'
             ? 'Completed'
-            : statusRaw === 'PENDING_APPROVAL' || statusRaw === 'PENDING'
+            : statusRaw === 'PENDING_APPROVAL' ||
+                statusRaw === 'PENDING' ||
+                statusRaw === 'PENDING_REVIEW' ||
+                statusRaw === 'PROCESSING'
               ? 'Pending'
-              : 'Failed';
+              : statusRaw === 'REJECTED'
+                ? 'Rejected'
+                : 'Failed';
         return {
           id: String(row.id || row.transactionId || `tx-${created.getTime()}`),
           description: String(row.description || 'Wallet movement'),
@@ -652,6 +657,44 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         } satisfies Transaction;
       })
       .sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+
+  const mergeUnpostedTransfers = (posted: Transaction[], transfers: any[]): Transaction[] => {
+    const extras: Transaction[] = [];
+    for (const transfer of transfers) {
+      const statusRaw = String(transfer.status || '').toUpperCase();
+      if (statusRaw !== 'PENDING_REVIEW' && statusRaw !== 'REJECTED' && statusRaw !== 'PENDING' && statusRaw !== 'PROCESSING') {
+        continue;
+      }
+      if (transfer.ledgerTransactionId && statusRaw !== 'PENDING_REVIEW' && statusRaw !== 'REJECTED') {
+        continue;
+      }
+      const created = transfer.createdAt ? new Date(transfer.createdAt) : new Date();
+      const amountMajor = Number(transfer.amountMinor || 0) / 100;
+      const status: Transaction['status'] =
+        statusRaw === 'REJECTED' ? 'Rejected' : 'Pending';
+      const reason = String(transfer.reviewMessage || transfer.failureReason || '').trim();
+      extras.push({
+        id: String(transfer.id),
+        description:
+          status === 'Rejected'
+            ? `Transfer rejected — ${transfer.recipientName || 'external account'}${reason ? `. ${reason}` : ''}`
+            : `Transfer pending review — ${transfer.recipientName || 'external account'}`,
+        date: created.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+        timestamp: created.toISOString(),
+        status,
+        amount: -amountMajor,
+        currency: (transfer.currency || 'USD') as Currency,
+        type: 'bank_transfer',
+        reference: transfer.reference ? String(transfer.reference) : undefined,
+        category: 'Transfer',
+        counterparty: transfer.recipientName ? String(transfer.recipientName) : undefined,
+      });
+    }
+    const seen = new Set(posted.map((tx) => tx.id));
+    return [...extras.filter((tx) => !seen.has(tx.id)), ...posted].sort((a, b) =>
+      b.timestamp.localeCompare(a.timestamp),
+    );
+  };
 
   const fetchAdminMembers = async (tokenOverride?: string | null) => {
     try {
@@ -712,9 +755,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         'Cache-Control': 'no-cache',
       };
       const cacheBust = `_=${Date.now()}`;
-      const [txRes, balRes] = await Promise.all([
+      const [txRes, balRes, transferRes] = await Promise.all([
         fetch(`/wallet/transactions?limit=100&page=1&${cacheBust}`, { headers, cache: 'no-store' }),
         fetch(`/wallet/balances?${cacheBust}`, { headers, cache: 'no-store' }),
+        fetch(`/transfers?limit=100&page=1&${cacheBust}`, { headers, cache: 'no-store' }),
       ]);
 
       if (txRes.ok) {
@@ -726,7 +770,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             : Array.isArray(payload)
               ? payload
               : [];
-          setTransactions(mapRemoteWalletTransactions(rows));
+          let activity = mapRemoteWalletTransactions(rows);
+          if (transferRes.ok) {
+            const transferPayload = await transferRes.json().catch(() => ({}));
+            const transfers = Array.isArray(transferPayload?.data) ? transferPayload.data : [];
+            activity = mergeUnpostedTransfers(activity, transfers);
+          }
+          setTransactions(activity);
         }
       }
 

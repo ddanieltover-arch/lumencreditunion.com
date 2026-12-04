@@ -402,12 +402,13 @@ export const MemberDashboard: React.FC = () => {
     kycType === 'drivers_license' || kycType === 'id_card' || kycType === 'residence_permit';
 
   // Transaction filter
-  const [txFilter, setTxFilter] = useState<'all' | 'completed' | 'pending'>('all');
+  const [txFilter, setTxFilter] = useState<'all' | 'completed' | 'pending' | 'rejected'>('all');
   const [txSearch, setTxSearch] = useState<string>('');
 
   const filteredTransactions = transactions.filter((t) => {
     if (txFilter === 'completed' && t.status !== 'Completed') return false;
     if (txFilter === 'pending' && t.status !== 'Pending') return false;
+    if (txFilter === 'rejected' && t.status !== 'Rejected') return false;
     if (txSearch.trim()) {
       const q = txSearch.toLowerCase();
       return (
@@ -998,6 +999,25 @@ export const MemberDashboard: React.FC = () => {
                 </div>
               </div>
 
+              <div className="bg-white border border-[#DCE5E3] rounded-3xl p-6 shadow-xs flex flex-col gap-3">
+                <h2 className="font-display font-bold text-lg text-[#0E1B1F]">Account alerts</h2>
+                <p className="text-xs text-[#4A5B60]">
+                  Messages from Lumenfield about approved and rejected transfers also arrive by email.
+                </p>
+                {accountAlerts.length === 0 ? (
+                  <p className="text-sm text-[#4A5B60]">No transfer messages yet.</p>
+                ) : (
+                  <ul className="flex flex-col gap-2">
+                    {accountAlerts.slice(0, 8).map((alert) => (
+                      <li key={alert.id} className="rounded-xl border border-[#EDF2F1] bg-[#F4F7F6] p-3">
+                        <div className="text-sm font-semibold text-[#0E1B1F]">{alert.title}</div>
+                        <p className="text-sm text-[#0E1B1F] mt-1 leading-relaxed">{alert.message}</p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
               {/* Bottom Row: Recent Activity Table (Left) + Auto Loan & Quick Transfer (Right) */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
                 {/* Recent Activity Table (Col span 7/8) */}
@@ -1041,6 +1061,17 @@ export const MemberDashboard: React.FC = () => {
                         >
                           Pending
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => setTxFilter('rejected')}
+                          className={`px-2.5 py-1 rounded-md transition-colors ${
+                            txFilter === 'rejected'
+                              ? 'bg-white text-slate-900 shadow-xs font-semibold'
+                              : 'text-slate-500 hover:text-slate-800'
+                          }`}
+                        >
+                          Rejected
+                        </button>
                       </div>
 
                       {/* Download Statement Action */}
@@ -1074,8 +1105,10 @@ export const MemberDashboard: React.FC = () => {
                               colSpan={4}
                               className="py-10 px-2 text-center text-sm text-[#4A5B60]"
                             >
-                              No recent activity yet. Credits and transfers will appear here once
-                              posted to your wallet.
+                              No {txFilter === 'pending' ? 'pending' : txFilter === 'rejected' ? 'rejected' : 'recent'} activity
+                              {txFilter === 'all' || txFilter === 'completed'
+                                ? ' yet. Credits and transfers will appear here once posted to your wallet.'
+                                : '.'}
                             </td>
                           </tr>
                         ) : (
@@ -1110,7 +1143,9 @@ export const MemberDashboard: React.FC = () => {
                                     className={`inline-flex px-2.5 py-0.5 rounded-full text-xs font-semibold ${
                                       tx.status === 'Completed'
                                         ? 'bg-[#E3F3F1] text-[#0A4F4A]'
-                                        : 'bg-[#FFF1CC] text-[#5A4100]'
+                                        : tx.status === 'Rejected' || tx.status === 'Failed'
+                                          ? 'bg-red-50 text-red-700'
+                                          : 'bg-[#FFF1CC] text-[#5A4100]'
                                     }`}
                                   >
                                     {tx.status}
@@ -1221,24 +1256,6 @@ export const MemberDashboard: React.FC = () => {
                     </button>
                   </div>
                 </div>
-              </div>
-
-              <div className="bg-white border border-[#DCE5E3] rounded-3xl p-6 shadow-xs flex flex-col gap-3">
-                <h2 className="font-display font-bold text-lg text-[#0E1B1F]">Account alerts</h2>
-                {accountAlerts.length === 0 ? (
-                  <p className="text-sm text-[#4A5B60]">
-                    Transfer decisions and messages from Lumenfield will appear here.
-                  </p>
-                ) : (
-                  <ul className="flex flex-col gap-2">
-                    {accountAlerts.slice(0, 6).map((alert) => (
-                      <li key={alert.id} className="rounded-xl border border-[#EDF2F1] bg-[#F4F7F6] p-3">
-                        <div className="text-sm font-semibold text-[#0E1B1F]">{alert.title}</div>
-                        <p className="text-xs text-[#4A5B60] mt-1 leading-relaxed">{alert.message}</p>
-                      </li>
-                    ))}
-                  </ul>
-                )}
               </div>
             </div>
           )}
@@ -1549,7 +1566,9 @@ export const MemberDashboard: React.FC = () => {
                                   className={`inline-flex px-2.5 py-0.5 rounded-full text-xs font-semibold ${
                                     tx.status === 'Completed'
                                       ? 'bg-[#E3F3F1] text-[#0A4F4A]'
-                                      : 'bg-[#FFF1CC] text-[#5A4100]'
+                                      : tx.status === 'Rejected' || tx.status === 'Failed'
+                                        ? 'bg-red-50 text-red-700'
+                                        : 'bg-[#FFF1CC] text-[#5A4100]'
                                   }`}
                                 >
                                   {tx.status}

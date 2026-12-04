@@ -176,7 +176,7 @@ export class TransfersController {
         page: req.query.page ? Number(req.query.page) : 1,
         limit: req.query.limit ? Number(req.query.limit) : 10,
       };
-      const result = this.transfersService.getMemberTransfers(req.user!.id, query);
+      const result = await this.transfersService.getMemberTransfers(req.user!.id, query);
       res.json(result);
     } catch (err) {
       next(err);
@@ -202,7 +202,7 @@ export class TransfersController {
 
   getNotifications = async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const list = this.transfersService.getMemberNotifications(req.user!.id);
+      const list = await this.transfersService.getMemberNotifications(req.user!.id);
       res.json(list);
     } catch (err) {
       next(err);

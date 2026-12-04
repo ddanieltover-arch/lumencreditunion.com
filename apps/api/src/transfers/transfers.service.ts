@@ -892,7 +892,7 @@ export class TransfersService {
         toAccountId: `system-clearing-${transfer.currency.toLowerCase()}`,
         amountMinor: transfer.amountMinor,
         currency: transfer.currency,
-        description: transfer.note || `External transfer to ${transfer.recipientName || 'external account'}`,
+        description: `Transfer ${decision === 'APPROVE' ? 'approved' : 'rejected'} — ${transfer.recipientName || 'external account'}. ${note}`,
         idempotencyKey: `${transfer.idempotencyKey}-approve`,
         source: 'BANK',
         actorId: adminId,
@@ -917,7 +917,7 @@ export class TransfersService {
       transferId: transfer.id,
     });
     if (member) {
-      void this.emailService.sendExternalTransferDecisionEmail(member.email, member.fullName, {
+      await this.emailService.sendExternalTransferDecisionEmail(member.email, member.fullName, {
         decision,
         message: note,
         reference: transfer.reference,
@@ -1411,7 +1411,7 @@ export class TransfersService {
   // ---------------------------------------------------------------------------
   // TRANSFER QUERY & HISTORY
   // ---------------------------------------------------------------------------
-  getMemberTransfers(
+  async getMemberTransfers(
     memberId: string,
     query: {
       type?: TransferType;
@@ -1422,6 +1422,7 @@ export class TransfersService {
       limit?: number;
     },
   ) {
+    await this.ensureExternalHydrated();
     let list = Array.from(this.transfers.values()).filter(
       (t) => t.senderMemberId === memberId || t.recipientMemberId === memberId,
     );
@@ -1624,8 +1625,42 @@ export class TransfersService {
     return notif;
   }
 
-  getMemberNotifications(memberId: string): TransferNotification[] {
-    return this.notifications.get(memberId) || [];
+  async getMemberNotifications(memberId: string): Promise<TransferNotification[]> {
+    await this.ensureExternalHydrated();
+    const stored = this.notifications.get(memberId) || [];
+    const fromTransfers: TransferNotification[] = [];
+
+    for (const transfer of this.transfers.values()) {
+      if (transfer.senderMemberId !== memberId) continue;
+      if (transfer.reviewMessage) {
+        const approved = transfer.status === 'COMPLETED';
+        fromTransfers.push({
+          id: `decision-${transfer.id}`,
+          memberId,
+          title: approved ? 'Transfer approved' : 'Transfer rejected',
+          message: `${approved ? 'Approved' : 'Rejected'}: ${transfer.amountFormatted} (${transfer.reference}). ${transfer.reviewMessage}`,
+          type: approved ? 'success' : 'warning',
+          transferId: transfer.id,
+          createdAt: transfer.updatedAt || transfer.createdAt,
+          read: false,
+        });
+      } else if (transfer.status === 'PENDING_REVIEW') {
+        fromTransfers.push({
+          id: `pending-${transfer.id}`,
+          memberId,
+          title: 'Transfer awaiting review',
+          message: `Your transfer of ${transfer.amountFormatted} to ${transfer.recipientName || 'an external account'} (${transfer.reference}) is pending administrator approval.`,
+          type: 'info',
+          transferId: transfer.id,
+          createdAt: transfer.createdAt,
+          read: false,
+        });
+      }
+    }
+
+    const seen = new Set(fromTransfers.map((item) => item.transferId).filter(Boolean));
+    const extras = stored.filter((item) => !item.transferId || !seen.has(item.transferId));
+    return [...fromTransfers, ...extras].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
   markNotificationsRead(memberId: string): void {

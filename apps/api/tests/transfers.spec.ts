@@ -504,7 +504,7 @@ describe('Transfers Platform & Acceptance Criteria', () => {
       );
       expect(rejected.status).toBe('REJECTED');
       expect(ledgerService.getOrCreateMemberWallet(senderId, 'USD').cachedBalanceMinor).toBe(before);
-      const notes = transfersService.getMemberNotifications(senderId);
+      const notes = await transfersService.getMemberNotifications(senderId);
       expect(notes.some((n) => n.message.includes('could not be verified'))).toBe(true);
     });
 
@@ -532,7 +532,7 @@ describe('Transfers Platform & Acceptance Criteria', () => {
       expect(approved.status).toBe('COMPLETED');
       expect(approved.ledgerTransactionId).toBeTruthy();
       expect(ledgerService.getOrCreateMemberWallet(senderId, 'USD').cachedBalanceMinor).toBe(before - 12000);
-      const notes = transfersService.getMemberNotifications(senderId);
+      const notes = await transfersService.getMemberNotifications(senderId);
       expect(notes.some((n) => n.message.includes('Paid to the utility account'))).toBe(true);
     });
   });

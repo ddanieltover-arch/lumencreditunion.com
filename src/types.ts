@@ -69,7 +69,7 @@ export interface Transaction {
   description: string;
   date: string;
   timestamp: string;
-  status: 'Completed' | 'Pending' | 'Failed';
+  status: 'Completed' | 'Pending' | 'Rejected' | 'Failed';
   amount: number;
   currency: Currency;
   type:
