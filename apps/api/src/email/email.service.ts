@@ -465,6 +465,20 @@ export class EmailService {
     );
   }
 
+  async sendAdminPendingTransferEmail(details: {
+    memberName: string;
+    memberEmail: string;
+    beneficiary: string;
+    amountFormatted: string;
+    reference: string;
+    bankDetails: string;
+  }) {
+    return this.deliver(
+      this.adminNotifyEmail,
+      adminTpl.adminPendingTransferEmail(this.adminBase(), details),
+    );
+  }
+
   async sendAdminFlaggedTransferEmail(details: {
     amountFormatted: string;
     reference: string;

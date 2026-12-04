@@ -824,12 +824,25 @@ export class TransfersService {
     });
 
     if (contact) {
-      void this.emailService.sendExternalTransferPendingEmail(contact.email, contact.fullName, {
+      await this.emailService.sendExternalTransferPendingEmail(contact.email, contact.fullName, {
         amountFormatted: record.amountFormatted,
         beneficiary: beneficiaryName,
         reference,
       });
     }
+
+    const bankSummary = Object.entries(bankDetails)
+      .filter(([, value]) => String(value ?? '').trim())
+      .map(([key, value]) => `${key}: ${value}`)
+      .join(', ');
+    await this.emailService.sendAdminPendingTransferEmail({
+      memberName: contact?.fullName || 'Member',
+      memberEmail: contact?.email || 'unknown',
+      beneficiary: beneficiaryName,
+      amountFormatted: record.amountFormatted,
+      reference,
+      bankDetails: bankSummary || 'Not provided',
+    });
 
     await this.auditService.record({
       actorId: senderUserId,

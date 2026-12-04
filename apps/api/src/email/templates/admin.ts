@@ -74,6 +74,36 @@ export function adminDualApprovalPendingEmail(
   });
 }
 
+export function adminPendingTransferEmail(
+  base: AdminBase,
+  details: {
+    memberName: string;
+    memberEmail: string;
+    beneficiary: string;
+    amountFormatted: string;
+    reference: string;
+    bankDetails: string;
+  },
+): RenderedEmail {
+  return buildEmail('Admin: transfer awaiting approval', {
+    ...base,
+    preheader: `${details.memberName} submitted ${details.amountFormatted} for approval.`,
+    headline: 'Transfer awaiting approval',
+    paragraphs: [
+      'A member sent funds to an account that is not on Lumenfield. Review it in the admin portal before the transfer can complete.',
+    ],
+    details: [
+      { label: 'Member', value: details.memberName },
+      { label: 'Member email', value: details.memberEmail },
+      { label: 'Amount', value: details.amountFormatted },
+      { label: 'Beneficiary', value: details.beneficiary },
+      { label: 'Bank details', value: details.bankDetails },
+      { label: 'Reference', value: details.reference },
+    ],
+    cta: { label: 'Review pending transfers', url: `${base.appUrl}/` },
+  });
+}
+
 export function adminFlaggedTransferEmail(
   base: AdminBase,
   details: {
