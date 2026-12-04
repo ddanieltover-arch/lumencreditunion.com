@@ -87,15 +87,23 @@ const MainAppContent: React.FC = () => {
     }
   }, [openAuthModal, showToast]);
 
+  const waitingForSession =
+    !authHydrated && (currentView === 'member' || currentView === 'admin');
+
   return (
     <div className="min-h-screen flex flex-col bg-[#F4F7F6]">
       <div className="flex-1 flex flex-col">
-        {currentView === 'landing' && <LandingPage />}
-        {currentView === 'contact' && <ContactPage />}
-        {currentView === 'member' && currentUser?.role === 'MEMBER' && activeMember && (
+        {waitingForSession && (
+          <div className="flex-1 flex items-center justify-center px-6">
+            <p className="text-sm font-semibold text-[#4A5B60]">Loading your account…</p>
+          </div>
+        )}
+        {!waitingForSession && currentView === 'landing' && <LandingPage />}
+        {!waitingForSession && currentView === 'contact' && <ContactPage />}
+        {!waitingForSession && currentView === 'member' && currentUser?.role === 'MEMBER' && activeMember && (
           <MemberDashboard />
         )}
-        {currentView === 'admin' && <AdminPortal />}
+        {!waitingForSession && currentView === 'admin' && <AdminPortal />}
       </div>
 
       <ToastContainer />

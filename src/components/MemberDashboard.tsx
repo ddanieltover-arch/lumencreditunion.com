@@ -411,7 +411,7 @@ export const MemberDashboard: React.FC = () => {
     if (txSearch.trim()) {
       const q = txSearch.toLowerCase();
       return (
-        t.description.toLowerCase().includes(q) ||
+        (t.description || '').toLowerCase().includes(q) ||
         (t.reference && t.reference.toLowerCase().includes(q)) ||
         (t.counterparty && t.counterparty.toLowerCase().includes(q))
       );
@@ -430,10 +430,10 @@ export const MemberDashboard: React.FC = () => {
     if (walletTxSearch.trim()) {
       const q = walletTxSearch.toLowerCase();
       const match =
-        t.description.toLowerCase().includes(q) ||
+        (t.description || '').toLowerCase().includes(q) ||
         (t.reference && t.reference.toLowerCase().includes(q)) ||
         (t.counterparty && t.counterparty.toLowerCase().includes(q)) ||
-        t.currency.toLowerCase().includes(q);
+        (t.currency || '').toLowerCase().includes(q);
       if (!match) return false;
     }
     return true;
@@ -931,7 +931,7 @@ export const MemberDashboard: React.FC = () => {
                       </span>
                     </div>
                     <CountUp
-                      value={activeMember.wallets[homeCurrency] || 0}
+                      value={activeMember.wallets?.[homeCurrency] || 0}
                       prefix={homeSymbol}
                       delay={0.08}
                       duration={0.85}
@@ -984,7 +984,7 @@ export const MemberDashboard: React.FC = () => {
                         <span className="text-xs text-[#B8D4D2] font-semibold">{curr}</span>
                         <span className="font-bold text-base sm:text-lg text-white font-mono">
                           {currencySymbol(curr)}
-                          {(activeMember.wallets[curr] || 0).toLocaleString('en-US', {
+                          {(activeMember.wallets?.[curr] || 0).toLocaleString('en-US', {
                             minimumFractionDigits: 2,
                           })}
                         </span>
@@ -1256,7 +1256,7 @@ export const MemberDashboard: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 {(['USD', 'CAD', 'GBP', 'EUR'] as Currency[]).map((curr) => {
-                  const bal = activeMember.wallets[curr] || 0;
+                  const bal = activeMember.wallets?.[curr] || 0;
                   const symbol = curr === 'USD' ? '$' : curr === 'CAD' ? 'C$' : curr === 'GBP' ? '£' : '€';
                   return (
                     <div
@@ -2342,7 +2342,7 @@ export const MemberDashboard: React.FC = () => {
                 Available {homeCurrency}:{' '}
                 <strong>
                   {homeSymbol}
-                  {(activeMember.wallets[homeCurrency] || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                  {(activeMember.wallets?.[homeCurrency] || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}
                 </strong>
               </div>
 

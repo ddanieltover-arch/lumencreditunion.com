@@ -1081,17 +1081,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               if (meData.user) {
                 ensureMemberForUser(meData.user);
                 if (meData.user.role !== 'SUPER_ADMIN') {
-                  await fetchKycStatus(data.accessToken, meData.user);
+                  void fetchKycStatus(data.accessToken, meData.user);
                 }
               }
               if (meData.user?.role === 'SUPER_ADMIN') {
                 setAdminTab('members');
                 setCurrentView('admin');
-                await fetchAdminDashboardStats(data.accessToken);
+                void fetchAdminDashboardStats(data.accessToken);
               } else {
                 setCurrentView('member');
-                await fetchMemberWalletActivity(data.accessToken);
-                await fetchMemberLoans(data.accessToken);
+                void fetchMemberWalletActivity(data.accessToken);
+                void fetchMemberLoans(data.accessToken);
               }
               return;
             }

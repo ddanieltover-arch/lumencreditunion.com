@@ -40,7 +40,10 @@ function CopyRow({ label, value }: { label: string; value: string }) {
 }
 
 function rowsForIdentity(identity: MemberBankIdentity): Array<{ label: string; value: string }> {
-  const d = identity.details;
+  const d = identity.details ?? {
+    primary: identity.accountNumberDisplay || '',
+    countryCode: '',
+  };
   const rows: Array<{ label: string; value: string }> = [];
 
   switch (identity.scheme) {
