@@ -4,7 +4,7 @@ export function securityHeadersMiddleware(req: Request, res: Response, next: Nex
   // Content Security Policy
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self' ws: wss:; frame-ancestors 'self' https://aistudio.google.com;",
+    "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.smartsuppchat.com https://*.smartsuppchat.com https://*.smartsuppcdn.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://*.smartsuppchat.com https://*.smartsuppcdn.com; font-src 'self' https://fonts.gstatic.com https://*.smartsuppcdn.com data:; img-src 'self' data: blob: https://*.smartsuppcdn.com https://*.smartsupp.com https://*.smartsuppchat.com; media-src 'self' https://*.smartsuppcdn.com; connect-src 'self' ws: wss: https://*.smartsupp.com https://*.smartsuppchat.com https://*.smartsuppcdn.com; frame-src 'self' https://*.smartsuppchat.com https://*.smartsupp.com; frame-ancestors 'self' https://aistudio.google.com;",
   );
 
   // Prevent MIME type sniffing
