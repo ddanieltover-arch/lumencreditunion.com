@@ -17,7 +17,7 @@ export const ContactPage: React.FC = () => {
     e.preventDefault();
     setSending(true);
     try {
-      const res = await fetch('/contact', {
+      const res = await fetch('/contact/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

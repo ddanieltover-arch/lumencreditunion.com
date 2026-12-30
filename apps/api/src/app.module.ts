@@ -303,8 +303,9 @@ export function createApiApp(
   app.get('/countries/:code/sanction-check', countriesController.checkSanction);
 
   // Public contact form → Resend (visitor confirmation + support inbox)
+  // Primary path /contact/send avoids colliding with the SPA /contact page on Vercel.
   const contactRateLimiter = createRateLimiter({ windowMs: 60_000, max: 10 });
-  app.post('/contact', contactRateLimiter, async (req: Request, res: Response, next) => {
+  const handleContactSubmission = async (req: Request, res: Response, next: any) => {
     try {
       const visitorName = String(req.body?.name || '').trim();
       const visitorEmail = String(req.body?.email || '').trim();
@@ -347,7 +348,9 @@ export function createApiApp(
     } catch (err) {
       next(err);
     }
-  });
+  };
+  app.post('/contact/send', contactRateLimiter, handleContactSubmission);
+  app.post('/contact', contactRateLimiter, handleContactSubmission);
 
   // ---------------------------------------------------------------------------
   // AUTHENTICATION ROUTES
